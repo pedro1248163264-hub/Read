@@ -69,9 +69,9 @@ const defaults = {
   theme: "light",
   font: "Literata",
   size: 18,
-  line: 1.65,
-  spacing: 1.2,
-  width: 720,
+  line: 1.78,
+  spacing: 1.45,
+  width: 680,
   letter: 0,
   margin: 64,
   alignment: "left",
@@ -1013,6 +1013,12 @@ export default function App() {
                   label="Toggle reading guide"
                   aria-pressed={!!guide}
                   onClick={() => setGuide(guide ? null : "contents")}
+                />
+                <IconButton
+                  icon={Maximize}
+                  label={immersive ? "Exit immersive mode" : "Immersive reading (F11)"}
+                  aria-pressed={immersive}
+                  onClick={toggleImmersive}
                 />
                 <div className="menu-wrap">
                   <IconButton
