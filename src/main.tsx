@@ -2,7 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import type { ReactNode } from "react";
 import App from "./App";
-import { restoreFiles } from "./store";
+import { clearFiles, restoreFiles } from "./store";
 import "@fontsource/opendyslexic/latin-400.css";
 import "./index.css";
 
@@ -42,8 +42,11 @@ class ErrorBoundary extends React.Component<{ children: ReactNode }, { error: Er
               cursor: "pointer",
             }}
             onClick={() => {
-              localStorage.removeItem("margem-state-v1");
-              location.reload();
+              try {
+                localStorage.removeItem("margem-state-v1");
+              } finally {
+                void clearFiles().catch(() => {}).finally(() => location.reload());
+              }
             }}
           >
             Redefinir dados locais
@@ -70,5 +73,7 @@ restoreFiles()
 
 // Permite instalar o app e abrir sem internet (só na versão publicada)
 if (import.meta.env.PROD && "serviceWorker" in navigator) {
-  navigator.serviceWorker.register("./sw.js");
+  navigator.serviceWorker
+    .register("./sw.js")
+    .catch((error) => console.warn("Offline support could not be enabled.", error));
 }

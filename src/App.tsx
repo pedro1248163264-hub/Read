@@ -278,7 +278,8 @@ export default function App() {
     };
   }, []);
   useEffect(() => {
-    persist();
+    const timer = window.setTimeout(persist, 220);
+    return () => window.clearTimeout(timer);
   }, [documents, annotations, pref, positions, docId, chapter, page]);
   function jump(next: number, nextPage = 0, anchor?: string) {
     if (!doc || next < 0 || next >= chapterList.length) return;
@@ -572,10 +573,13 @@ export default function App() {
     if (!docDialog) return;
     const { id, action } = docDialog;
     if (action === "Remove") {
-      const link = documents.find((d) => d.id === id)?.url;
+      const item = documents.find((d) => d.id === id);
+      const link = item?.url;
       if (link) {
         URL.revokeObjectURL(link);
-        void removeFile(id);
+      }
+      if (item?.format === "PDF") {
+        void removeFile(id).catch(() => notify("Could not remove the stored file"));
       }
       setDocuments((ds) => ds.filter((d) => d.id !== id));
       setAnnotations((as) => as.filter((a) => a.doc !== id));
@@ -2072,7 +2076,7 @@ export default function App() {
                       <section>
                         <h2>Library</h2>
                         <label className="choice">
-                          <span>Default import folder</span>
+                          <span>Default import folder (preview)</span>
                           <input
                             placeholder="Choose a folder on import"
                             value={pref.folder}
@@ -2082,7 +2086,7 @@ export default function App() {
                         {toggle("Automatic folder monitoring", "monitor")}
                         {toggle("Use embedded metadata", "metadata")}
                         <p className="muted">
-                          Folder monitoring and metadata extraction are preview settings.
+                          Folder selection, monitoring, and metadata extraction are preview settings.
                         </p>
                       </section>
                       <section>
@@ -2105,10 +2109,11 @@ export default function App() {
                       <section>
                         <h2>Privacy & local data</h2>
                         <p className="muted">
-                          No account is required. Imported files are opened locally, and prototype
-                          changes stay in this tab until it closes or reloads.
+                          No account is required. Library details and preferences are saved in this
+                          browser. Export includes your library data and notes; it does not include
+                          PDF file contents.
                         </p>
-                        {toggle("Automatic backup preference", "backup")}
+                        {toggle("Automatic backup (preview)", "backup")}
                         <button
                           className="button secondary"
                           onClick={() => {
@@ -2168,10 +2173,12 @@ export default function App() {
             icon={Files}
             label="Copy selection"
             onClick={() => {
-              void navigator.clipboard
-                .writeText(sel.text)
-                .then(() => notify("Copied to clipboard"))
-                .catch(() => notify("Clipboard unavailable"));
+              if (!navigator.clipboard?.writeText) notify("Clipboard unavailable");
+              else
+                void navigator.clipboard
+                  .writeText(sel.text)
+                  .then(() => notify("Copied to clipboard"))
+                  .catch(() => notify("Clipboard unavailable"));
               setSel(null);
             }}
           />

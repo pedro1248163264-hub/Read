@@ -2,27 +2,53 @@ import { retiredDocIds } from "./content";
 
 const KEY = "margem-state-v1";
 const retired = new Set(retiredDocIds);
+const cleanPosition = (value: any) => {
+  if (!value || typeof value !== "object") return null;
+  return {
+    chapter: Number.isInteger(value.chapter) && value.chapter >= 0 ? value.chapter : 0,
+    page: Number.isInteger(value.page) && value.page >= 0 ? value.page : 0,
+    scroll: Number.isFinite(value.scroll) && value.scroll >= 0 ? value.scroll : 0,
+  };
+};
 
 function cleanSaved(state: any) {
   if (!state || typeof state !== "object") return {};
   const documents = Array.isArray(state.documents)
-    ? state.documents.filter((d: any) => d && !retired.has(d.id))
-    : state.documents;
+    ? state.documents.filter(
+        (d: any) => d && typeof d.id === "string" && typeof d.title === "string" && !retired.has(d.id),
+      )
+    : [];
   const annotations = Array.isArray(state.annotations)
     ? state.annotations.filter(
-        (a: any) => a && !retired.has(a.doc) && !["a1", "a2", "a3"].includes(a.id),
+        (a: any) =>
+          a &&
+          typeof a.id === "string" &&
+          typeof a.doc === "string" &&
+          typeof a.passage === "string" &&
+          !retired.has(a.doc) &&
+          !["a1", "a2", "a3"].includes(a.id),
       )
-    : state.annotations;
+    : [];
   const positions =
-    state.positions && typeof state.positions === "object"
-      ? Object.fromEntries(Object.entries(state.positions).filter(([id]) => !retired.has(id)))
-      : state.positions;
+    state.positions && typeof state.positions === "object" && !Array.isArray(state.positions)
+      ? Object.fromEntries(
+          Object.entries(state.positions)
+            .filter(([id]) => !retired.has(id))
+            .map(([id, value]) => [id, cleanPosition(value)] as const)
+            .filter((entry) => entry[1] !== null),
+        )
+      : {};
+  const currentPosition = cleanPosition(state);
   return {
     ...state,
+    pref: state.pref && typeof state.pref === "object" && !Array.isArray(state.pref) ? state.pref : {},
     documents,
     annotations,
     positions,
-    docId: retired.has(state.docId) ? "" : state.docId,
+    docId: typeof state.docId === "string" && !retired.has(state.docId) ? state.docId : "",
+    chapter: currentPosition?.chapter ?? 0,
+    page: currentPosition?.page ?? 0,
+    scroll: currentPosition?.scroll ?? 0,
   };
 }
 
@@ -51,13 +77,43 @@ async function run<T>(mode: IDBTransactionMode, op: (s: IDBObjectStore) => IDBRe
 }
 export const putFile = (id: string, file: Blob) => run("readwrite", (s) => s.put(file, id));
 export const removeFile = (id: string) => run("readwrite", (s) => s.delete(id));
+export async function clearFiles() {
+  const database = await db();
+  await new Promise<void>((resolve, reject) => {
+    const transaction = database.transaction("files", "readwrite");
+    transaction.objectStore("files").clear();
+    transaction.oncomplete = () => { database.close(); resolve(); };
+    transaction.onerror = transaction.onabort = () => {
+      database.close();
+      reject(transaction.error);
+    };
+  });
+}
 // Recria os links dos PDFs importados (links blob: não sobrevivem ao fechar o app)
 export async function restoreFiles() {
-  for (const d of saved.documents ?? []) {
-    if (!d.url) continue;
-    try {
-      const file = await run<Blob>("readonly", (s) => s.get(d.id));
-      d.url = file ? URL.createObjectURL(file) : undefined;
-    } catch { d.url = undefined; }
+  const documents = (saved.documents ?? []).filter((d: any) => d.url);
+  if (!documents.length) return;
+  let files: (Blob | undefined)[] = [];
+  try {
+    const database = await db();
+    files = await new Promise((resolve, reject) => {
+      const transaction = database.transaction("files", "readonly");
+      const results: (Blob | undefined)[] = new Array(documents.length);
+      documents.forEach((document: any, index: number) => {
+        const request = transaction.objectStore("files").get(document.id);
+        request.onsuccess = () => { results[index] = request.result; };
+      });
+      transaction.oncomplete = () => { database.close(); resolve(results); };
+      transaction.onerror = transaction.onabort = () => {
+        database.close();
+        reject(transaction.error);
+      };
+    });
+  } catch {
+    files = [];
   }
+  documents.forEach((document: any, index: number) => {
+    const file = files[index];
+    document.url = file ? URL.createObjectURL(file) : undefined;
+  });
 }

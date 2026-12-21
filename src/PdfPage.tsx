@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
+import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import { getDocument, TextLayer } from "./pdf-engine";
 
 export default function PdfPage({
@@ -24,31 +25,56 @@ export default function PdfPage({
   const host = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const textLayer = useRef<HTMLDivElement>(null);
+  const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
   const [error, setError] = useState("");
   const [size, setSize] = useState({ width: 0, height: 0 });
 
   useEffect(() => {
     if (!host.current?.parentElement) return;
     const element = host.current.parentElement;
-    const observer = new ResizeObserver(() =>
-      setSize({ width: element.clientWidth, height: element.clientHeight }),
-    );
+    let timer = 0;
+    const observer = new ResizeObserver(() => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(
+        () => setSize({ width: element.clientWidth, height: element.clientHeight }),
+        90,
+      );
+    });
     observer.observe(element);
     setSize({ width: element.clientWidth, height: element.clientHeight });
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      window.clearTimeout(timer);
+    };
   }, []);
 
   useEffect(() => {
     let cancelled = false;
-    let destroy: (() => void) | undefined;
-    const draw = async () => {
-      if (!host.current || !canvas.current || !textLayer.current || !size.width) return;
-      try {
-        const task = getDocument(url);
-        destroy = () => void task.destroy().catch(() => {});
-        const pdf = await task.promise;
+    const task = getDocument(url);
+    setPdf(null);
+    setError("");
+    task.promise
+      .then((document) => {
         if (cancelled) return;
-        onPageCount(pdf.numPages);
+        setPdf(document);
+        onPageCount(document.numPages);
+      })
+      .catch(() => {
+        if (!cancelled) setError("This PDF could not be opened.");
+      });
+    return () => {
+      cancelled = true;
+      void task.destroy().catch(() => {});
+    };
+  }, [url, onPageCount]);
+
+  useEffect(() => {
+    if (!pdf || !host.current || !canvas.current || !textLayer.current || !size.width) return;
+    let cancelled = false;
+    let renderTask: RenderTask | undefined;
+    let textTask: TextLayer | undefined;
+    const draw = async () => {
+      try {
         const pdfPage = await pdf.getPage(page);
         if (cancelled || !host.current || !canvas.current || !textLayer.current) return;
         const base = pdfPage.getViewport({ scale: 1 });
@@ -76,18 +102,19 @@ export default function PdfPage({
         layer.style.setProperty("--total-scale-factor", String(scale));
         const context = target.getContext("2d");
         if (!context) throw new Error("Canvas unavailable");
-        await pdfPage.render({
+        renderTask = pdfPage.render({
           canvas: target,
           canvasContext: context,
           viewport,
           transform: outputScale !== 1 ? [outputScale, 0, 0, outputScale, 0, 0] : undefined,
-        }).promise;
-        const selectableText = new TextLayer({
+        });
+        await renderTask.promise;
+        textTask = new TextLayer({
           textContentSource: pdfPage.streamTextContent(),
           container: layer,
           viewport,
         });
-        await selectableText.render();
+        await textTask.render();
         if (!cancelled) setError("");
       } catch {
         if (!cancelled) setError("This PDF could not be rendered.");
@@ -96,9 +123,10 @@ export default function PdfPage({
     void draw();
     return () => {
       cancelled = true;
-      destroy?.();
+      renderTask?.cancel();
+      textTask?.cancel();
     };
-  }, [url, page, fit, zoom, onPageCount, size]);
+  }, [pdf, page, fit, zoom, size]);
 
   return (
     <div
@@ -114,6 +142,8 @@ export default function PdfPage({
     >
       {error ? (
         <p role="alert">{error}</p>
+      ) : !pdf ? (
+        <p className="pdf-loading" role="status">Loading PDF…</p>
       ) : (
         <div className="pdf-page-canvas">
           <canvas ref={canvas} aria-label={`PDF page ${page}`} />
