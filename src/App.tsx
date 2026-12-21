@@ -228,6 +228,9 @@ export default function App() {
     setChapter(nextChapter);
     setPage(nextPage);
     setScreen("Reader");
+    setImmersive(true);
+    setAwake(false);
+    setGuide(null);
     setSearch(null);
     setMenu("");
     setSel(null);
@@ -423,8 +426,18 @@ export default function App() {
     });
   }
   function onScroll() {
-    if (!doc || !reader.current || paged || fixedPDF) return;
+    if (!reader.current) return;
     const el = reader.current;
+    if (pref.focus === "Focus paragraph" || pref.focus === "Focus line") {
+      const readingLine = el.getBoundingClientRect().top + el.clientHeight * 0.38;
+      const paragraphs = Array.from(article.current?.querySelectorAll<HTMLElement>("[data-anchor]") ?? []);
+      const current = paragraphs.find((paragraph) => {
+        const rect = paragraph.getBoundingClientRect();
+        return rect.top <= readingLine && rect.bottom >= readingLine;
+      });
+      if (current && current.id !== focusId) setFocusId(current.id);
+    }
+    if (!doc || paged || fixedPDF) return;
     const max = el.scrollHeight - el.clientHeight;
     if (max <= 0 || el.scrollTop < 30) return;
     const value =
@@ -1519,9 +1532,33 @@ export default function App() {
                   <>
                     <div className="page-header">
                       <span className="eyebrow">YOUR READING ROOM</span>
-                      <h1>Good afternoon.</h1>
-                      <p>Pick up where you left off.</p>
+                      <h1>{documents.length ? "Good afternoon." : "Make room for a good read."}</h1>
+                      <p>
+                        {documents.length
+                          ? "Pick up where you left off."
+                          : "A quiet, comfortable place to begin."}
+                      </p>
                     </div>
+                    {!documents.length && (
+                      <section className="first-book-card">
+                        <div className="first-book-art" aria-hidden="true">
+                          <BookOpen size={38} strokeWidth={1.15} />
+                          <span />
+                        </div>
+                        <div className="first-book-copy">
+                          <span className="eyebrow">YOUR SPACE, YOUR PACE</span>
+                          <h2>Bring one book into the room.</h2>
+                          <p>
+                            Settle into a page with a softer reading surface, a comfortable line
+                            length, and a quiet view that gets out of the way.
+                          </p>
+                          <button className="button primary" onClick={() => setImportOpen(true)}>
+                            <Plus size={16} /> Import your first book
+                          </button>
+                          <small>PDF, EPUB, HTML, Markdown, or plain text</small>
+                        </div>
+                      </section>
+                    )}
                     {primary && (
                       <>
                         <h2 className="section-title">Continue reading</h2>
@@ -1553,65 +1590,73 @@ export default function App() {
                         </section>
                       </>
                     )}
-                    <div className="section-bar">
-                      <h2 className="section-title">Recently opened</h2>
-                      <button className="source-link" onClick={() => navigate("Library")}>
-                        View library <ArrowRight size={15} />
-                      </button>
-                    </div>
-                    <div className="book-grid">
-                      {documents
-                        .filter((d) => d.id !== primary?.id && d.progress > 0)
-                        .slice(0, 4)
-                        .map(card)}
-                    </div>
-                    <div className="section-bar">
-                      <h2 className="section-title">Collections</h2>
-                      <button
-                        className="source-link"
-                        onClick={() => {
-                          setCollection("");
-                          navigate("Collections");
-                        }}
-                      >
-                        All collections <ArrowRight size={15} />
-                      </button>
-                    </div>
-                    <div className="collection-grid">
-                      {collections.slice(0, 3).map((c) => (
-                        <button
-                          key={c}
-                          onClick={() => {
-                            navigate("Collections");
-                            setFilter("All documents");
-                            setLibraryQuery("");
-                            setCollection(c);
-                          }}
-                        >
-                          <Folder size={19} />
+                    {documents.length > 0 && (
+                      <>
+                        <div className="section-bar">
+                          <h2 className="section-title">Recently opened</h2>
+                          <button className="source-link" onClick={() => navigate("Library")}>
+                            View library <ArrowRight size={15} />
+                          </button>
+                        </div>
+                        <div className="book-grid">
+                          {documents
+                            .filter((d) => d.id !== primary?.id && d.progress > 0)
+                            .slice(0, 4)
+                            .map(card)}
+                        </div>
+                      </>
+                    )}
+                    {documents.length > 0 && (
+                      <>
+                        <div className="section-bar">
+                          <h2 className="section-title">Collections</h2>
+                          <button
+                            className="source-link"
+                            onClick={() => {
+                              setCollection("");
+                              navigate("Collections");
+                            }}
+                          >
+                            All collections <ArrowRight size={15} />
+                          </button>
+                        </div>
+                        <div className="collection-grid">
+                          {collections.slice(0, 3).map((c) => (
+                            <button
+                              key={c}
+                              onClick={() => {
+                                navigate("Collections");
+                                setFilter("All documents");
+                                setLibraryQuery("");
+                                setCollection(c);
+                              }}
+                            >
+                              <Folder size={19} />
+                              <span>
+                                <strong>{c}</strong>
+                                <small>
+                                  {documents.filter((d) => d.collection === c).length} documents
+                                </small>
+                              </span>
+                              <ChevronRight size={16} />
+                            </button>
+                          ))}
+                        </div>
+                        <div className="activity">
+                          <Clock3 size={19} />
                           <span>
-                            <strong>{c}</strong>
+                            <strong>Reading activity</strong>
                             <small>
-                              {documents.filter((d) => d.collection === c).length} documents
+                              {documents.filter((d) => d.progress > 0).length} started ·{" "}
+                              {documents.filter((d) => d.progress === 100).length} completed
                             </small>
                           </span>
-                          <ChevronRight size={16} />
-                        </button>
-                      ))}
-                    </div>
-                    <div className="activity">
-                      <Clock3 size={19} />
-                      <span>
-                        <strong>Reading activity</strong>
-                        <small>
-                          {documents.filter((d) => d.progress > 0).length} started ·{" "}
-                          {documents.filter((d) => d.progress === 100).length} completed
-                        </small>
-                      </span>
-                      <button className="source-link" onClick={() => navigate("Reading History")}>
-                        View history <ArrowRight size={14} />
-                      </button>
-                    </div>
+                          <button className="source-link" onClick={() => navigate("Reading History")}>
+                            View history <ArrowRight size={14} />
+                          </button>
+                        </div>
+                      </>
+                    )}
                   </>
                 )}
                 {(screen === "Library" || screen === "Collections") && (

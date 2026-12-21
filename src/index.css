@@ -738,16 +738,23 @@ kbd {
   font: 500 13px/1 var(--font-sans);
   padding-top: 32px;
 }
-.paragraph-focus .reading-article > p:not(.focus-target),
-.line-focus .reading-article > p:not(.focus-target) {
-  opacity: 0.65;
+.paragraph-focus .reading-article > p,
+.line-focus .reading-article > p {
+  transition: opacity 180ms ease, background-color 180ms ease;
+}
+.paragraph-focus .reading-article > p:not(.focus-target) {
+  opacity: 0.32;
 }
 .paragraph-focus .focus-target {
   background: var(--accent-bg);
-  border-radius: 3px;
+  border-radius: 4px;
+  box-shadow: -10px 0 0 -8px var(--accent);
+}
+.line-focus .reading-article > p:not(.focus-target) {
+  opacity: 0.2;
 }
 .line-focus .focus-target::first-line {
-  background: var(--accent-bg);
+  background: var(--selection);
 }
 .ruler {
   position: fixed;
@@ -2309,6 +2316,92 @@ mark {
   outline: none;
 }
 
+.first-book-card {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(190px, 0.82fr) minmax(0, 1fr);
+  align-items: stretch;
+  overflow: hidden;
+  min-height: 300px;
+  margin: 12px 0 4px;
+  border: 1px solid color-mix(in srgb, var(--warm) 22%, var(--border));
+  border-radius: 12px;
+  background:
+    radial-gradient(ellipse at 9% 92%, color-mix(in srgb, var(--warm) 13%, transparent), transparent 45%),
+    linear-gradient(118deg, var(--panel), var(--paper) 62%);
+  box-shadow: 0 16px 42px color-mix(in srgb, var(--text) 5%, transparent);
+}
+.first-book-art {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 300px;
+  overflow: hidden;
+  color: var(--accent-text);
+  background:
+    radial-gradient(ellipse at 50% 55%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 57%),
+    color-mix(in srgb, var(--wash) 72%, transparent);
+}
+.first-book-art::before,
+.first-book-art::after {
+  content: "";
+  position: absolute;
+  width: 230px;
+  height: 230px;
+  border: 1px solid color-mix(in srgb, var(--accent) 17%, transparent);
+  border-radius: 50%;
+}
+.first-book-art::after {
+  width: 176px;
+  height: 176px;
+}
+.first-book-art svg {
+  position: relative;
+  z-index: 1;
+  width: 78px;
+  height: 78px;
+  padding: 18px;
+  border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--border));
+  border-radius: 50%;
+  background: var(--paper);
+  box-shadow: 0 13px 33px color-mix(in srgb, var(--text) 10%, transparent);
+}
+.first-book-art span {
+  position: absolute;
+  bottom: 18%;
+  width: 128px;
+  height: 1px;
+  background: color-mix(in srgb, var(--warm) 38%, transparent);
+}
+.first-book-copy {
+  align-self: center;
+  max-width: 520px;
+  padding: 38px clamp(25px, 5vw, 66px);
+}
+.first-book-copy .eyebrow {
+  color: var(--accent-text);
+}
+.first-book-copy h2 {
+  max-width: 450px;
+  margin: 12px 0 9px;
+  font: 520 clamp(29px, 3.5vw, 43px)/1.12 var(--font-serif);
+  letter-spacing: -0.052em;
+  text-wrap: balance;
+}
+.first-book-copy p {
+  max-width: 440px;
+  margin-bottom: 20px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.7;
+}
+.first-book-copy small {
+  display: block;
+  margin-top: 12px;
+  color: var(--faint);
+  font-size: 11px;
+}
+
 /* A quieter page for long-form reading. */
 .reading-scroll {
   scroll-behavior: smooth;
@@ -2368,5 +2461,26 @@ mark {
   }
   .immersive .reading-article {
     padding-top: 64px;
+  }
+  .first-book-card {
+    grid-template-columns: 1fr;
+  }
+  .first-book-art {
+    min-height: 190px;
+  }
+  .first-book-art::before {
+    width: 155px;
+    height: 155px;
+  }
+  .first-book-art::after {
+    width: 118px;
+    height: 118px;
+  }
+  .first-book-art span {
+    bottom: 17%;
+    width: 100px;
+  }
+  .first-book-copy {
+    padding: 26px 24px 30px;
   }
 }
