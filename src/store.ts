@@ -69,10 +69,15 @@ function db(): Promise<IDBDatabase> {
 async function run<T>(mode: IDBTransactionMode, op: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   const d = await db();
   return new Promise((ok, fail) => {
-    const t = d.transaction("files", mode);
-    const r = op(t.objectStore("files"));
-    t.oncomplete = () => { d.close(); ok(r.result); };
-    t.onerror = t.onabort = () => { d.close(); fail(t.error); };
+    try {
+      const t = d.transaction("files", mode);
+      const r = op(t.objectStore("files"));
+      t.oncomplete = () => { d.close(); ok(r.result); };
+      t.onerror = t.onabort = () => { d.close(); fail(t.error); };
+    } catch (error) {
+      d.close();
+      fail(error);
+    }
   });
 }
 export const putFile = (id: string, file: Blob) => run("readwrite", (s) => s.put(file, id));
@@ -80,13 +85,18 @@ export const removeFile = (id: string) => run("readwrite", (s) => s.delete(id));
 export async function clearFiles() {
   const database = await db();
   await new Promise<void>((resolve, reject) => {
-    const transaction = database.transaction("files", "readwrite");
-    transaction.objectStore("files").clear();
-    transaction.oncomplete = () => { database.close(); resolve(); };
-    transaction.onerror = transaction.onabort = () => {
+    try {
+      const transaction = database.transaction("files", "readwrite");
+      transaction.objectStore("files").clear();
+      transaction.oncomplete = () => { database.close(); resolve(); };
+      transaction.onerror = transaction.onabort = () => {
+        database.close();
+        reject(transaction.error);
+      };
+    } catch (error) {
       database.close();
-      reject(transaction.error);
-    };
+      reject(error);
+    }
   });
 }
 // Recria os links dos PDFs importados (links blob: não sobrevivem ao fechar o app)
@@ -97,17 +107,22 @@ export async function restoreFiles() {
   try {
     const database = await db();
     files = await new Promise((resolve, reject) => {
-      const transaction = database.transaction("files", "readonly");
-      const results: (Blob | undefined)[] = new Array(documents.length);
-      documents.forEach((document: any, index: number) => {
-        const request = transaction.objectStore("files").get(document.id);
-        request.onsuccess = () => { results[index] = request.result; };
-      });
-      transaction.oncomplete = () => { database.close(); resolve(results); };
-      transaction.onerror = transaction.onabort = () => {
+      try {
+        const transaction = database.transaction("files", "readonly");
+        const results: (Blob | undefined)[] = new Array(documents.length);
+        documents.forEach((document: any, index: number) => {
+          const request = transaction.objectStore("files").get(document.id);
+          request.onsuccess = () => { results[index] = request.result; };
+        });
+        transaction.oncomplete = () => { database.close(); resolve(results); };
+        transaction.onerror = transaction.onabort = () => {
+          database.close();
+          reject(transaction.error);
+        };
+      } catch (error) {
         database.close();
-        reject(transaction.error);
-      };
+        reject(error);
+      }
     });
   } catch {
     files = [];

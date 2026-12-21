@@ -1,7 +1,63 @@
 import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
+import type { Annotation } from "./content";
 import { getDocument, TextLayer } from "./pdf-engine";
+
+const highlightColors = ["ink-yellow", "ink-green", "ink-pink", "ink-blue", "ink-lavender"];
+
+function findPassageOffset(text: string, passage: string, preferred?: number) {
+  let cursor = 0;
+  let match = -1;
+  let distance = Number.POSITIVE_INFINITY;
+  while ((cursor = text.indexOf(passage, cursor)) >= 0) {
+    if (preferred === undefined) return cursor;
+    const nextDistance = Math.abs(cursor - preferred);
+    if (nextDistance < distance) {
+      match = cursor;
+      distance = nextDistance;
+    }
+    cursor += 1;
+  }
+  return match;
+}
+
+function paintHighlights(layer: TextLayer, annotations: Annotation[]) {
+  const spans = layer.textDivs;
+  for (const span of spans) {
+    span.classList.remove("pdf-highlight", ...highlightColors);
+    delete span.dataset.pdfStart;
+    delete span.dataset.pdfEnd;
+  }
+  const ranges: Array<{ start: number; end: number; span: HTMLElement }> = [];
+  let pageText = "";
+  layer.textContentItemsStr.forEach((raw, index) => {
+    const text = raw.replace(/\s+/g, " ").trim();
+    if (!text || !spans[index]) return;
+    if (pageText) pageText += " ";
+    const start = pageText.length;
+    pageText += text;
+    spans[index].dataset.pdfStart = String(start);
+    spans[index].dataset.pdfEnd = String(pageText.length);
+    ranges.push({ start, end: pageText.length, span: spans[index] });
+  });
+  const searchablePageText = pageText.toLowerCase();
+  for (const annotation of annotations) {
+    const passage = annotation.passage.replace(/\s+/g, " ").trim().toLowerCase();
+    if (!passage) continue;
+    const savedOffset =
+      Number.isFinite(annotation.offset) && (annotation.offset ?? -1) >= 0
+        ? annotation.offset
+        : undefined;
+    const start = findPassageOffset(searchablePageText, passage, savedOffset);
+    if (start < 0) continue;
+    const end = start + passage.length;
+    for (const range of ranges) {
+      if (range.end <= start || range.start >= end) continue;
+      range.span.classList.add("pdf-highlight", `ink-${annotation.color}`);
+    }
+  }
+}
 
 export default function PdfPage({
   url,
@@ -12,6 +68,7 @@ export default function PdfPage({
   onPageCount,
   articleRef,
   onSelect,
+  annotations,
 }: {
   url: string;
   page: number;
@@ -21,12 +78,15 @@ export default function PdfPage({
   onPageCount: (count: number) => void;
   articleRef: RefObject<HTMLElement | null>;
   onSelect: () => void;
+  annotations: Annotation[];
 }) {
   const host = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const textLayer = useRef<HTMLDivElement>(null);
+  const textTaskRef = useRef<TextLayer | null>(null);
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
   const [error, setError] = useState("");
+  const [textReady, setTextReady] = useState(0);
   const [size, setSize] = useState({ width: 0, height: 0 });
 
   useEffect(() => {
@@ -115,7 +175,11 @@ export default function PdfPage({
           viewport,
         });
         await textTask.render();
-        if (!cancelled) setError("");
+        if (!cancelled) {
+          textTaskRef.current = textTask;
+          setError("");
+          setTextReady((version) => version + 1);
+        }
       } catch {
         if (!cancelled) setError("This PDF could not be rendered.");
       }
@@ -125,8 +189,14 @@ export default function PdfPage({
       cancelled = true;
       renderTask?.cancel();
       textTask?.cancel();
+      if (textTaskRef.current === textTask) textTaskRef.current = null;
     };
   }, [pdf, page, fit, zoom, size]);
+
+  useEffect(() => {
+    const layer = textTaskRef.current;
+    if (layer) paintHighlights(layer, annotations);
+  }, [annotations, textReady]);
 
   return (
     <div

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ChangeEvent, ReactNode } from "react";
 import {
   ArrowDownToLine,
@@ -99,8 +99,27 @@ const defaults = {
   backup: false,
 };
 type Prefs = typeof defaults;
-type Sel = { text: string; anchor: string; x: number; y: number };
+type Sel = { text: string; anchor: string; offset?: number; x: number; y: number };
 type Position = { chapter: number; page: number; scroll: number };
+
+class PdfLoadBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    if (this.state.failed) {
+      return (
+        <div className="pdf-error" role="alert">
+          The PDF reader could not be loaded. Return to the library and try opening the document again.
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 export default function App() {
   const [documents, setDocuments] = useState<Doc[]>(saved.documents ?? []);
@@ -182,7 +201,14 @@ export default function App() {
   const numPages = longChapter && !pdf ? 3 : 1;
   const readerVisible = screen === "Reader" && !!doc;
   const showTools = (!immersive && !pref.auto) || awake;
-  const activeAnnotations = annotations.filter((a) => a.doc === doc?.id);
+  const activeAnnotations = useMemo(
+    () => annotations.filter((a) => a.doc === doc?.id),
+    [annotations, doc?.id],
+  );
+  const pdfHighlights = useMemo(
+    () => activeAnnotations.filter((a) => a.chapter === chapter && a.kind === "highlight"),
+    [activeAnnotations, chapter],
+  );
   const bookmarked = activeAnnotations.some((a) => a.chapter === chapter && a.kind === "bookmark");
   const set = <K extends keyof Prefs>(key: K, value: Prefs[K]) =>
     setPref((p) => ({ ...p, [key]: value }));
@@ -220,7 +246,11 @@ export default function App() {
   }
   function openDoc(id: string, target?: number, anchor?: string, restore?: Position) {
     remember();
-    const savedPos = restore ?? positions[id];
+    const currentPosition =
+      readerVisible && doc?.id === id
+        ? { chapter, page, scroll: reader.current?.scrollTop ?? positions[id]?.scroll ?? 0 }
+        : positions[id];
+    const savedPos = restore ?? currentPosition;
     const nextChapter = target ?? savedPos?.chapter ?? 0;
     const nextPage =
       target === undefined
@@ -236,9 +266,7 @@ export default function App() {
     setChapter(nextChapter);
     setPage(nextPage);
     setScreen("Reader");
-    // Nunca entre no modo imersivo ao abrir um livro: se o conteúdo falhar
-    // (ex.: PDF em um navegador que não renderiza blob:), a tela fica em branco
-    // sem nenhum controle visível para voltar.
+    // Keep navigation controls visible while the document loads or reports an error.
     setImmersive(false);
     setAwake(false);
     setGuide(null);
@@ -363,6 +391,7 @@ export default function App() {
       chapter,
       passage: picked?.text ?? currentChapter,
       anchor: picked?.anchor,
+      offset: picked?.offset,
       kind,
       color,
       date: "Today",
@@ -467,9 +496,23 @@ export default function App() {
     const range = selection.getRangeAt(0);
     const rect = range.getBoundingClientRect();
     const anchor = selection.anchorNode?.parentElement?.closest("[data-anchor]")?.id ?? "p0";
+    const startSpan = range.startContainer.parentElement?.closest<HTMLElement>("[data-pdf-start]");
+    let offset: number | undefined;
+    if (startSpan) {
+      try {
+        const prefix = document.createRange();
+        prefix.selectNodeContents(startSpan);
+        prefix.setEnd(range.startContainer, range.startOffset);
+        const normalizedPrefix = prefix.toString().replace(/\s+/g, " ");
+        offset = Number(startSpan.dataset.pdfStart) + normalizedPrefix.trimStart().length;
+      } catch {
+        offset = undefined;
+      }
+    }
     setSel({
       text,
       anchor,
+      offset,
       x: Math.max(156, Math.min(innerWidth - 156, rect.left + rect.width / 2)),
       y: rect.top < 95 ? rect.bottom + 54 : rect.top - 9,
     });
@@ -1155,19 +1198,22 @@ export default function App() {
                 }}
               >
                 {fixedPDF ? (
-                  <Suspense fallback={<div className="pdf-loading" role="status">Opening PDF…</div>}>
-                    <PdfPage
-                      key={`${doc.id}-${chapter}`}
-                      url={doc.url!}
-                      page={chapter + 1}
-                      fit={pref.fit}
-                      zoom={pref.zoom}
-                      theme={pref.theme}
-                      onPageCount={onPdfPageCount}
-                      articleRef={article}
-                      onSelect={onSelect}
-                    />
-                  </Suspense>
+                  <PdfLoadBoundary key={doc.id}>
+                    <Suspense fallback={<div className="pdf-loading" role="status">Opening PDF…</div>}>
+                      <PdfPage
+                        key={`${doc.id}-${chapter}`}
+                        url={doc.url!}
+                        page={chapter + 1}
+                        fit={pref.fit}
+                        zoom={pref.zoom}
+                        theme={pref.theme}
+                        onPageCount={onPdfPageCount}
+                        articleRef={article}
+                        onSelect={onSelect}
+                        annotations={pdfHighlights}
+                      />
+                    </Suspense>
+                  </PdfLoadBoundary>
                 ) : pdf ? (
                   <div className="pdf-missing">
                     <FileText size={30} strokeWidth={1.2} />

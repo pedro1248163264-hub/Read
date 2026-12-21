@@ -52,6 +52,7 @@ export type Annotation = {
   note?: string;
   collection?: string;
   anchor?: string;
+  offset?: number;
   kind: "highlight" | "note" | "bookmark";
   date: string;
 };

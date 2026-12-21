@@ -798,6 +798,14 @@ kbd {
   color: var(--muted);
   font: 14px/1.5 var(--font-sans);
 }
+.pdf-error {
+  display: grid;
+  min-height: 100%;
+  place-items: center;
+  padding: 30px;
+  color: var(--muted);
+  text-align: center;
+}
 .pdf-site-page canvas {
   display: block;
   max-width: none;
@@ -837,6 +845,9 @@ kbd {
   white-space: pre;
   cursor: text;
   transform-origin: 0 0;
+}
+.pdf-page-canvas .textLayer span.pdf-highlight {
+  border-radius: 2px;
 }
 .pdf-page-canvas .textLayer > :not(.markedContent),
 .pdf-page-canvas .textLayer .markedContent span:not(.markedContent) {
