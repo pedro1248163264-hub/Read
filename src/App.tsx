@@ -423,8 +423,11 @@ export default function App() {
     idle.current = window.setTimeout(() => setAwake(false), 2200);
   }
   function toggleImmersive() {
-    setImmersive(!immersive);
-    setAwake(false);
+    const entering = !immersive;
+    setImmersive(entering);
+    setAwake(entering);
+    window.clearTimeout(idle.current);
+    if (entering) idle.current = window.setTimeout(() => setAwake(false), 2200);
     setAppearance(false);
     setMenu("");
   }
@@ -464,9 +467,10 @@ export default function App() {
           e.target.closest("input,textarea,select,[contenteditable]"))
       )
         return;
-      if (key === "f11") {
+      if (mod && e.shiftKey && key === "enter") {
         e.preventDefault();
         toggleImmersive();
+        return;
       }
       if (mod && key === "b") {
         e.preventDefault();
@@ -1171,7 +1175,7 @@ export default function App() {
                 />
                 <IconButton
                   icon={Maximize}
-                  label={immersive ? "Exit immersive mode" : "Immersive reading (F11)"}
+                  label={immersive ? "Exit immersive mode" : "Immersive reading (Ctrl+Shift+Enter)"}
                   aria-pressed={immersive}
                   onClick={toggleImmersive}
                 />
@@ -1189,7 +1193,7 @@ export default function App() {
                           setMenu("");
                         }}
                       >
-                        {immersive ? "Exit immersive mode" : "Immersive reading"} <kbd>F11</kbd>
+                        {immersive ? "Exit immersive mode" : "Immersive reading"} <kbd>Ctrl+Shift+Enter</kbd>
                       </button>
                       <button
                         onClick={() => {
@@ -1675,7 +1679,7 @@ export default function App() {
                     ])}
                     {toggle("Dim surroundings", "dim")}
                     <button className="button secondary" onClick={toggleImmersive}>
-                      <Maximize size={15} /> Enter immersive mode <kbd>F11</kbd>
+                      <Maximize size={15} /> Enter immersive mode <kbd>Ctrl+Shift+Enter</kbd>
                     </button>
                   </div>
                 </section>
@@ -2193,7 +2197,7 @@ export default function App() {
                             ["Bookmark", "⌘ / Ctrl B"],
                             ["Adjust font size", "⌘ / Ctrl + / −"],
                             ["Turn page", "← / →"],
-                            ["Immersive mode", "F11"],
+                            ["Immersive mode", "Ctrl + Shift + Enter"],
                             ["Close", "Esc"],
                           ].map(([name, key]) => (
                             <div className="shortcut" key={name}>
