@@ -30,6 +30,7 @@
   },
   "optionalDependencies": {
     "@rolldown/binding-linux-x64-gnu": "^1.5.1",
+    "@tailwindcss/oxide-linux-x64-gnu": "4.3.5",
     "lightningcss-linux-x64-gnu": "^1.33.0"
   }
 }
