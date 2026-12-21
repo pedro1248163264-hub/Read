@@ -88,6 +88,9 @@ const defaults = {
   large: false,
   contrast: false,
   reduced: false,
+  customColors: false,
+  customBackground: "#fbfaf6",
+  customText: "#282824",
   zoom: 100,
   fit: "Fit width",
   view: "Grid",
@@ -473,9 +476,9 @@ export default function App() {
         e.preventDefault();
         set("size", Math.max(13, Math.min(30, pref.size + (key === "-" ? -1 : 1))));
       }
-      if (paged && !mod && ["arrowleft", "arrowright"].includes(key)) {
+      if ((paged || fixedPDF) && !mod && ["arrowleft", "arrowright", "pageup", "pagedown"].includes(key)) {
         e.preventDefault();
-        turn(key === "arrowright" ? 1 : -1);
+        turn(["arrowright", "pagedown"].includes(key) ? 1 : -1);
       }
     };
     window.addEventListener("keydown", handler);
@@ -767,6 +770,32 @@ export default function App() {
           ? Math.max(1.2, pref.zoom / 100)
           : pref.zoom / 100,
   } as CSSProperties;
+  const customBackground = /^#[\da-f]{6}$/i.test(pref.customBackground)
+    ? pref.customBackground
+    : defaults.customBackground;
+  const customText = /^#[\da-f]{6}$/i.test(pref.customText) ? pref.customText : defaults.customText;
+  const appStyle = pref.customColors
+    ? ({
+        "--bg": customBackground,
+        "--side": customBackground,
+        "--paper": customBackground,
+        "--panel": customBackground,
+        "--text": customText,
+      } as CSSProperties)
+    : undefined;
+  const pdfColorMatrix = (() => {
+    const channel = (hex: string, index: number) =>
+      Number.parseInt(hex.slice(1 + index * 2, 3 + index * 2), 16) / 255;
+    const foreground = [0, 1, 2].map((index) => channel(customText, index));
+    const background = [0, 1, 2].map((index) => channel(customBackground, index));
+    return foreground
+      .flatMap((ink, index) => {
+        const delta = background[index] - ink;
+        return [delta * 0.2126, delta * 0.7152, delta * 0.0722, 0, ink];
+      })
+      .concat([0, 0, 0, 1, 0])
+      .join(" ");
+  })();
 
   function para(text: string, index: number) {
     const id = `p${index}`;
@@ -873,7 +902,7 @@ export default function App() {
           type="button"
           aria-pressed={pref.theme === t}
           className={pref.theme === t ? "selected" : ""}
-          onClick={() => set("theme", t)}
+          onClick={() => setPref((current) => ({ ...current, theme: t, customColors: false }))}
         >
           <span className={`theme-demo demo-${t}`}>Aa</span>
           <span>{t[0].toUpperCase() + t.slice(1)}</span>
@@ -898,6 +927,7 @@ export default function App() {
   );
   const readPrefs = (
     <>
+      <h3>Type and spacing</h3>
       {choice("Reading font", "font", fontOptions)}
       {progressControl}
       {slider("Line height", "line", 1.2, 2.3, 0.05)}
@@ -988,7 +1018,15 @@ export default function App() {
   return (
     <div
       className={`app theme-${pref.theme} ${rail ? "rail-small" : ""} ${immersive ? "immersive" : ""} ${pref.large ? "larger" : ""} ${pref.contrast ? "contrast" : ""} ${pref.reduced ? "reduced" : ""} ${pref.dim && readerVisible ? "dim" : ""}`}
+      style={appStyle}
     >
+      {pref.customColors && (
+        <svg aria-hidden="true" className="color-filter-defs">
+          <filter id="margem-custom-page-colors" colorInterpolationFilters="sRGB">
+            <feColorMatrix type="matrix" values={pdfColorMatrix} />
+          </filter>
+        </svg>
+      )}
       <aside className="sidebar" aria-label="Workspace">
         <div className="brand-row">
           <button className="brand" aria-label="Margem home" onClick={() => navigate("Home")}>
@@ -1211,6 +1249,10 @@ export default function App() {
                         articleRef={article}
                         onSelect={onSelect}
                         annotations={pdfHighlights}
+                        onTurn={turn}
+                        canTurnBack={chapter > 0}
+                        canTurnForward={chapter < chapterList.length - 1}
+                        customColors={pref.customColors}
                       />
                     </Suspense>
                   </PdfLoadBoundary>
@@ -1540,6 +1582,57 @@ export default function App() {
                   <div className="appearance-content">
                     <h3>Appearance</h3>
                     {themes}
+                    <h3>Custom colors</h3>
+                    <div className="custom-color-controls">
+                      <label className="custom-color-row">
+                        <span>Background</span>
+                        <span className="custom-color-value">
+                          <input
+                            type="color"
+                            aria-label="Custom background color"
+                            value={customBackground}
+                            onChange={(event) =>
+                              setPref((current) => ({
+                                ...current,
+                                customColors: true,
+                                customBackground: event.target.value,
+                              }))
+                            }
+                          />
+                          <code>{customBackground.toUpperCase()}</code>
+                        </span>
+                      </label>
+                      <label className="custom-color-row">
+                        <span>Letter color</span>
+                        <span className="custom-color-value">
+                          <input
+                            type="color"
+                            aria-label="Custom letter color"
+                            value={customText}
+                            onChange={(event) =>
+                              setPref((current) => ({
+                                ...current,
+                                customColors: true,
+                                customText: event.target.value,
+                              }))
+                            }
+                          />
+                          <code>{customText.toUpperCase()}</code>
+                        </span>
+                      </label>
+                      <button
+                        className="source-link"
+                        disabled={!pref.customColors}
+                        onClick={() => set("customColors", false)}
+                      >
+                        Use selected theme
+                      </button>
+                    </div>
+                    <p className="muted custom-color-note">
+                      {pdf
+                        ? "For PDFs, colors are mapped by page brightness; photos and illustrations are recolored too."
+                        : "Choose any background and text color. The presets above remain available."}
+                    </p>
                     {pdf ? (
                       <>
                         <h3>Page layout</h3>

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import type { Annotation } from "./content";
 import { getDocument, TextLayer } from "./pdf-engine";
 
@@ -69,6 +70,10 @@ export default function PdfPage({
   articleRef,
   onSelect,
   annotations,
+  onTurn,
+  canTurnBack,
+  canTurnForward,
+  customColors,
 }: {
   url: string;
   page: number;
@@ -79,11 +84,16 @@ export default function PdfPage({
   articleRef: RefObject<HTMLElement | null>;
   onSelect: () => void;
   annotations: Annotation[];
+  onTurn: (direction: number) => void;
+  canTurnBack: boolean;
+  canTurnForward: boolean;
+  customColors: boolean;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const textLayer = useRef<HTMLDivElement>(null);
   const textTaskRef = useRef<TextLayer | null>(null);
+  const lastWheelTurn = useRef(0);
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
   const [error, setError] = useState("");
   const [textReady, setTextReady] = useState(0);
@@ -204,8 +214,16 @@ export default function PdfPage({
         host.current = node;
         articleRef.current = node;
       }}
-      className={`pdf-site-page pdf-theme-${theme}`}
+      className={`pdf-site-page pdf-theme-${theme} ${customColors ? "pdf-custom-colors" : ""}`}
       onMouseUp={onSelect}
+      onWheel={(event) => {
+        const delta = Math.abs(event.deltaY) > Math.abs(event.deltaX) ? event.deltaY : event.deltaX;
+        if (Math.abs(delta) < 36) return;
+        event.preventDefault();
+        if (Date.now() - lastWheelTurn.current < 450) return;
+        lastWheelTurn.current = Date.now();
+        onTurn(delta > 0 ? 1 : -1);
+      }}
       onKeyUp={(e) => {
         if (e.shiftKey) onSelect();
       }}
@@ -218,6 +236,30 @@ export default function PdfPage({
         <div className="pdf-page-canvas">
           <canvas ref={canvas} aria-label={`PDF page ${page}`} />
           <div ref={textLayer} className="textLayer" />
+        </div>
+      )}
+      {pdf && !error && (
+        <div className="pdf-turn-controls" aria-label="Page navigation">
+          <button
+            type="button"
+            className="pdf-turn-button previous"
+            aria-label="Previous page"
+            title="Previous page (Left arrow)"
+            disabled={!canTurnBack}
+            onClick={() => onTurn(-1)}
+          >
+            <ChevronLeft size={24} />
+          </button>
+          <button
+            type="button"
+            className="pdf-turn-button next"
+            aria-label="Next page"
+            title="Next page (Right arrow)"
+            disabled={!canTurnForward}
+            onClick={() => onTurn(1)}
+          >
+            <ChevronRight size={24} />
+          </button>
         </div>
       )}
     </div>

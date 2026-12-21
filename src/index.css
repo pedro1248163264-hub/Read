@@ -785,6 +785,7 @@ kbd {
   border: 0;
 }
 .pdf-site-page {
+  position: relative;
   box-sizing: border-box;
   display: flex;
   justify-content: center;
@@ -881,6 +882,43 @@ kbd {
 }
 .pdf-site-page.pdf-theme-dark canvas {
   filter: invert(.88) hue-rotate(180deg);
+}
+.pdf-site-page.pdf-custom-colors canvas {
+  filter: url("#margem-custom-page-colors");
+}
+.pdf-turn-controls {
+  position: absolute;
+  inset: 26px 24px 42px;
+  z-index: 4;
+  pointer-events: none;
+}
+.pdf-turn-button {
+  position: absolute;
+  top: 50%;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 68px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--panel) 86%, transparent);
+  color: var(--text);
+  opacity: 0.68;
+  transform: translateY(-50%);
+  transition: opacity var(--speed), background-color var(--speed);
+  pointer-events: auto;
+}
+.pdf-turn-button:hover:not(:disabled),
+.pdf-turn-button:focus-visible {
+  opacity: 1;
+  background: var(--panel);
+}
+.pdf-turn-button.previous {
+  left: 0;
+}
+.pdf-turn-button.next {
+  right: 0;
 }
 .pdf-sheet {
   width: min(650px, 93%);
@@ -1353,6 +1391,55 @@ kbd {
 .appearance h3:not(:first-child) {
   padding-top: 11px;
   border-top: 1px solid var(--border);
+}
+.custom-color-controls {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--panel);
+}
+.custom-color-row,
+.custom-color-value {
+  display: flex;
+  align-items: center;
+}
+.custom-color-row {
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--text);
+}
+.custom-color-value {
+  gap: 8px;
+}
+.custom-color-value input[type="color"] {
+  width: 34px;
+  height: 30px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--paper);
+  cursor: pointer;
+}
+.custom-color-value code {
+  min-width: 62px;
+  color: var(--muted);
+  font: 10px/1.2 var(--font-sans);
+}
+.custom-color-controls .source-link {
+  justify-self: start;
+  padding: 2px 0;
+}
+.custom-color-note {
+  margin: 7px 0 0;
+  font-size: 11px;
+}
+.color-filter-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
 }
 .appearance .button {
   margin-top: 8px;
