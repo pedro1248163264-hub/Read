@@ -91,6 +91,7 @@ const defaults = {
   customColors: false,
   customBackground: "#fbfaf6",
   customText: "#282824",
+  pdfView: "Page layout",
   zoom: 100,
   fit: "Fit width",
   view: "Grid",
@@ -886,7 +887,7 @@ export default function App() {
   );
   const choice = (
     label: string,
-    key: "font" | "alignment" | "mode" | "focus" | "view" | "startup" | "language" | "fit",
+    key: "font" | "alignment" | "mode" | "focus" | "view" | "startup" | "language" | "fit" | "pdfView",
     options: string[],
   ) => (
     <label className="choice">
@@ -1257,6 +1258,8 @@ export default function App() {
                         canTurnBack={chapter > 0}
                         canTurnForward={chapter < chapterList.length - 1}
                         customColors={pref.customColors}
+                        viewMode={pref.pdfView}
+                        readingStyle={readerStyle}
                       />
                     </Suspense>
                   </PdfLoadBoundary>
@@ -1639,18 +1642,32 @@ export default function App() {
                     </p>
                     {pdf ? (
                       <>
-                        <h3>Page layout</h3>
-                        {choice("Page fit", "fit", [
-                          "Fit width",
-                          "Fit page",
-                          "Custom zoom",
-                          "Crop margins",
-                        ])}
-                        {slider("Zoom", "zoom", 60, 180, 5, "%")}
-                        <p className="muted">
-                          The PDF stays in its original page layout. Fit and zoom are rendered by
-                          Margem and follow the reader window size.
-                        </p>
+                        {choice("PDF view", "pdfView", ["Page layout", "Reflowable text"])}
+                        {pref.pdfView === "Reflowable text" ? (
+                          <>
+                            {readPrefs}
+                            <p className="muted">
+                              Typography changes apply live to text extracted from this page. Scanned
+                              pages without selectable text show a message; switch back to Page
+                              layout to view them.
+                            </p>
+                          </>
+                        ) : (
+                          <>
+                            <h3>Page layout</h3>
+                            {choice("Page fit", "fit", [
+                              "Fit width",
+                              "Fit page",
+                              "Custom zoom",
+                              "Crop margins",
+                            ])}
+                            {slider("Zoom", "zoom", 60, 180, 5, "%")}
+                            <p className="muted">
+                              The original PDF layout is preserved. Use Reflowable text to adjust
+                              font, paragraph spacing, line height, and letter spacing.
+                            </p>
+                          </>
+                        )}
                       </>
                     ) : (
                       <>

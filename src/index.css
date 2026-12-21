@@ -886,6 +886,20 @@ kbd {
 .pdf-site-page.pdf-custom-colors canvas {
   filter: url("#margem-custom-page-colors");
 }
+.pdf-reflow-article {
+  flex: none;
+  min-height: 100%;
+  padding-top: 42px;
+  padding-bottom: 72px;
+}
+.pdf-reflow-empty {
+  align-self: center;
+  max-width: 420px;
+  margin: auto;
+  color: var(--muted);
+  text-align: center;
+  font: 14px/1.6 var(--font-sans);
+}
 .pdf-turn-controls {
   position: absolute;
   inset: 26px 24px 42px;

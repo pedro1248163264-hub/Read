@@ -1,11 +1,58 @@
 import { useEffect, useRef, useState } from "react";
-import type { RefObject } from "react";
+import type { CSSProperties, RefObject } from "react";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import type { Annotation } from "./content";
 import { getDocument, TextLayer } from "./pdf-engine";
 
 const highlightColors = ["ink-yellow", "ink-green", "ink-pink", "ink-blue", "ink-lavender"];
+
+function reflowParagraphs(items: unknown[]) {
+  type TextItem = {
+    str: string;
+    transform: number[];
+    width: number;
+    height: number;
+    hasEOL?: boolean;
+  };
+  const lines: Array<{ text: string; y: number; endX: number; height: number; endOfLine: boolean }> = [];
+  for (const candidate of items) {
+    if (!candidate || typeof candidate !== "object" || !("str" in candidate)) continue;
+    const item = candidate as TextItem;
+    if (!item.str.trim() || !Array.isArray(item.transform) || item.transform.length < 6) continue;
+    const y = item.transform[5];
+    const x = item.transform[4];
+    const height = Math.max(Math.abs(item.height), Math.abs(item.transform[3]), 8);
+    const line = lines.at(-1);
+    const sameLine = line && !line.endOfLine && Math.abs(y - line.y) <= Math.max(2, height * 0.32);
+    if (sameLine) {
+      const gap = x - line.endX;
+      const needsSpace = gap > height * 0.12 && !/\s$/.test(line.text);
+      line.text += `${needsSpace ? " " : ""}${item.str}`;
+      line.endX = x + item.width;
+      line.endOfLine = Boolean(item.hasEOL);
+      line.height = Math.max(line.height, height);
+    } else {
+      lines.push({ text: item.str, y, endX: x + item.width, height, endOfLine: Boolean(item.hasEOL) });
+    }
+  }
+
+  const paragraphs: string[] = [];
+  let current = "";
+  let previous: (typeof lines)[number] | undefined;
+  for (const line of lines) {
+    const paragraphBreak =
+      previous && Math.abs(previous.y - line.y) > Math.max(previous.height, line.height) * 1.55;
+    if (paragraphBreak && current.trim()) {
+      paragraphs.push(current.replace(/\s+/g, " ").trim());
+      current = "";
+    }
+    current += `${current ? " " : ""}${line.text}`;
+    previous = line;
+  }
+  if (current.trim()) paragraphs.push(current.replace(/\s+/g, " ").trim());
+  return paragraphs;
+}
 
 function findPassageOffset(text: string, passage: string, preferred?: number) {
   let cursor = 0;
@@ -74,6 +121,8 @@ export default function PdfPage({
   canTurnBack,
   canTurnForward,
   customColors,
+  viewMode,
+  readingStyle,
 }: {
   url: string;
   page: number;
@@ -88,6 +137,8 @@ export default function PdfPage({
   canTurnBack: boolean;
   canTurnForward: boolean;
   customColors: boolean;
+  viewMode: string;
+  readingStyle: CSSProperties;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -97,6 +148,8 @@ export default function PdfPage({
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
   const [error, setError] = useState("");
   const [textReady, setTextReady] = useState(0);
+  const [reflowedText, setReflowedText] = useState<string[]>([]);
+  const [reflowLoading, setReflowLoading] = useState(false);
   const [size, setSize] = useState({ width: 0, height: 0 });
 
   useEffect(() => {
@@ -139,7 +192,7 @@ export default function PdfPage({
   }, [url, onPageCount]);
 
   useEffect(() => {
-    if (!pdf || !host.current || !canvas.current || !textLayer.current || !size.width) return;
+    if (viewMode === "Reflowable text" || !pdf || !host.current || !canvas.current || !textLayer.current || !size.width) return;
     let cancelled = false;
     let renderTask: RenderTask | undefined;
     let textTask: TextLayer | undefined;
@@ -201,7 +254,35 @@ export default function PdfPage({
       textTask?.cancel();
       if (textTaskRef.current === textTask) textTaskRef.current = null;
     };
-  }, [pdf, page, fit, zoom, size]);
+  }, [pdf, page, fit, zoom, size, viewMode]);
+
+  useEffect(() => {
+    if (!pdf || viewMode !== "Reflowable text") {
+      setReflowedText([]);
+      setReflowLoading(false);
+      if (pdf) setError("");
+      return;
+    }
+    let cancelled = false;
+    setError("");
+    setReflowLoading(true);
+    setReflowedText([]);
+    pdf
+      .getPage(page)
+      .then((pdfPage) => pdfPage.getTextContent())
+      .then((content) => {
+        if (!cancelled) setReflowedText(reflowParagraphs(content.items));
+      })
+      .catch(() => {
+        if (!cancelled) setError("Text could not be extracted from this PDF page.");
+      })
+      .finally(() => {
+        if (!cancelled) setReflowLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [pdf, page, viewMode]);
 
   useEffect(() => {
     const layer = textTaskRef.current;
@@ -232,6 +313,25 @@ export default function PdfPage({
         <p role="alert">{error}</p>
       ) : !pdf ? (
         <p className="pdf-loading" role="status">Loading PDF…</p>
+      ) : viewMode === "Reflowable text" ? (
+        reflowLoading ? (
+          <p className="pdf-loading" role="status">Preparing reflowable text…</p>
+        ) : reflowedText.length ? (
+          <article className="reading-article pdf-reflow-article" style={readingStyle}>
+            <div className="chapter-head">
+              <div className="eyebrow chapter-kicker">PDF PAGE {page}</div>
+            </div>
+            {reflowedText.map((paragraph, index) => (
+              <p id={`pdf-reflow-${page}-${index}`} data-anchor key={`${page}-${index}`}>
+                {paragraph}
+              </p>
+            ))}
+          </article>
+        ) : (
+          <div className="pdf-reflow-empty" role="status">
+            This page has no selectable text. Switch back to Page layout to view it.
+          </div>
+        )
       ) : (
         <div className="pdf-page-canvas">
           <canvas ref={canvas} aria-label={`PDF page ${page}`} />
