@@ -38,10 +38,8 @@ import {
   chapters,
   chapterSummaries,
   collections,
-  docs,
   excerpts,
   fontOptions,
-  initialAnnotations,
   moneyParagraphs,
   pullQuote,
   timeLabel,
@@ -103,16 +101,18 @@ type Sel = { text: string; anchor: string; x: number; y: number };
 type Position = { chapter: number; page: number; scroll: number };
 
 export default function App() {
-  const [documents, setDocuments] = useState<Doc[]>(saved.documents ?? docs);
+  const [documents, setDocuments] = useState<Doc[]>(saved.documents ?? []);
   const [screen, setScreen] = useState<string>(
-    ["Home", "Library"].includes(saved.pref?.startup) ? saved.pref.startup : "Reader",
+    ["Home", "Library", "Collections", "Highlights", "Notes", "Reading History", "Settings"].includes(
+      saved.pref?.startup,
+    )
+      ? saved.pref.startup
+      : "Home",
   );
-  const [docId, setDocId] = useState<string>(saved.docId ?? "money");
-  const [chapter, setChapter] = useState<number>(saved.chapter ?? 3);
+  const [docId, setDocId] = useState<string>(saved.docId ?? "");
+  const [chapter, setChapter] = useState<number>(saved.chapter ?? 0);
   const [page, setPage] = useState<number>(saved.page ?? 0);
-  const [positions, setPositions] = useState<Record<string, Position>>(
-    saved.positions ?? { money: { chapter: 3, page: 0, scroll: 0 } },
-  );
+  const [positions, setPositions] = useState<Record<string, Position>>(saved.positions ?? {});
   const [pref, setPref] = useState<Prefs>({ ...defaults, ...saved.pref });
   const [rail, setRail] = useState(false);
   const [guide, setGuide] = useState<"contents" | "annotations" | null>("contents");
@@ -138,7 +138,7 @@ export default function App() {
   const [noteQuery, setNoteQuery] = useState("");
   const [noteGroup, setNoteGroup] = useState("Recent");
   const [noteFilter, setNoteFilter] = useState("");
-  const [annotations, setAnnotations] = useState<Annotation[]>(saved.annotations ?? initialAnnotations);
+  const [annotations, setAnnotations] = useState<Annotation[]>(saved.annotations ?? []);
   const [draft, setDraft] = useState<Annotation | null>(null);
   const [menu, setMenu] = useState("");
   const [docDialog, setDocDialog] = useState<{ action: string; id: string } | null>(null);
@@ -154,10 +154,10 @@ export default function App() {
   const prev = useRef<{ doc: string; chapter: number; page: number; scroll: number } | null>(null);
   const idle = useRef<number>(0);
   const feedback = useRef<number>(0);
-  const doc = documents.find((d) => d.id === docId) ?? documents[0] ?? docs[0];
-  const mainBook = doc.id === "money";
-  const pdf = doc.format === "PDF";
-  const fixedPDF = pdf && !!doc.url;
+  const doc = documents.find((d) => d.id === docId) ?? documents[0];
+  const mainBook = doc?.id === "money";
+  const pdf = doc?.format === "PDF";
+  const fixedPDF = !!doc && pdf && !!doc.url;
   const pdfZoom =
     pref.fit === "Fit page"
       ? "page-fit"
@@ -166,18 +166,20 @@ export default function App() {
         : pref.fit === "Crop margins"
           ? Math.max(125, pref.zoom)
           : pref.zoom;
-  const chapterList = mainBook
-    ? chapters
-    : pdf
-      ? ["Overview", "Main findings", "References"]
-      : ["Opening notes", "A closer look", "Afterword"];
-  const currentChapter = chapterList[chapter] ?? chapterList[0];
+  const chapterList = !doc
+    ? []
+    : mainBook
+      ? chapters
+      : pdf
+        ? ["Overview", "Main findings", "References"]
+        : ["Opening notes", "A closer look", "Afterword"];
+  const currentChapter = chapterList[chapter] ?? chapterList[0] ?? "";
   const paged = pref.mode === "Paginated" && !pdf;
   const longChapter = mainBook && chapter === 3;
   const numPages = longChapter && !pdf ? 3 : 1;
-  const readerVisible = screen === "Reader";
+  const readerVisible = screen === "Reader" && !!doc;
   const showTools = (!immersive && !pref.auto) || awake;
-  const activeAnnotations = annotations.filter((a) => a.doc === doc.id);
+  const activeAnnotations = annotations.filter((a) => a.doc === doc?.id);
   const bookmarked = activeAnnotations.some((a) => a.chapter === chapter && a.kind === "bookmark");
   const set = <K extends keyof Prefs>(key: K, value: Prefs[K]) =>
     setPref((p) => ({ ...p, [key]: value }));
@@ -187,13 +189,17 @@ export default function App() {
     feedback.current = window.setTimeout(() => setToast(""), 3000);
   };
   const remember = () => {
-    if (!readerVisible) return;
+    if (!readerVisible || !doc) return;
     const scroll = reader.current?.scrollTop ?? 0;
     setPositions((p) => ({ ...p, [doc.id]: { chapter, page, scroll } }));
     prev.current = { doc: doc.id, chapter, page, scroll };
   };
   function navigate(next: string) {
     remember();
+    if (next === "Reader" && !doc) {
+      setScreen("Library");
+      return;
+    }
     setScreen(next);
     if (next === "Collections") setCollection("");
     setMenu("");
@@ -207,17 +213,17 @@ export default function App() {
   }
   function openDoc(id: string, target?: number, anchor?: string, restore?: Position) {
     remember();
-    const saved = restore ?? positions[id];
-    const nextChapter = target ?? saved?.chapter ?? 0;
+    const savedPos = restore ?? positions[id];
+    const nextChapter = target ?? savedPos?.chapter ?? 0;
     const nextPage =
       target === undefined
-        ? (saved?.page ?? 0)
+        ? (savedPos?.page ?? 0)
         : anchor === "p2" || anchor === "p3" || anchor === "growth"
           ? 1
           : anchor === "p4"
             ? 2
             : 0;
-    pending.current = { anchor, scroll: target === undefined ? (saved?.scroll ?? 0) : 0 };
+    pending.current = { anchor, scroll: target === undefined ? (savedPos?.scroll ?? 0) : 0 };
     setDocId(id);
     setChapter(nextChapter);
     setPage(nextPage);
@@ -227,7 +233,7 @@ export default function App() {
     setSel(null);
     setChapterQuery("");
     setDocuments((ds) => ds.map((d) => (d.id === id ? { ...d, date: "Today" } : d)));
-    if (readerVisible && id === doc.id && chapter === nextChapter && (!paged || page === nextPage))
+    if (readerVisible && doc && id === doc.id && chapter === nextChapter && (!paged || page === nextPage))
       requestAnimationFrame(restorePosition);
   }
   function restorePosition() {
@@ -243,7 +249,7 @@ export default function App() {
   }, [screen, docId, chapter, page]);
   const persist = () => {
     const scroll = reader.current?.scrollTop ?? positions[docId]?.scroll ?? 0;
-    const all = { ...positions, [docId]: { chapter, page, scroll } };
+    const all = docId ? { ...positions, [docId]: { chapter, page, scroll } } : positions;
     save({ documents, annotations, pref, positions: all, docId, chapter, page, scroll });
   };
   useEffect(() => {
@@ -256,7 +262,7 @@ export default function App() {
     };
   });
   function jump(next: number, nextPage = 0, anchor?: string) {
-    if (next < 0 || next >= chapterList.length) return;
+    if (!doc || next < 0 || next >= chapterList.length) return;
     remember();
     pending.current = { anchor, scroll: 0 };
     setChapter(next);
@@ -297,6 +303,7 @@ export default function App() {
     return () => clearTimeout(t);
   }, [query, search]);
   function addAnnotation(kind: Annotation["kind"], color = "yellow") {
+    if (!doc) return;
     const picked = sel;
     const item: Annotation = {
       id: crypto.randomUUID(),
@@ -317,6 +324,7 @@ export default function App() {
     window.getSelection()?.removeAllRanges();
   }
   function bookmark() {
+    if (!doc) return;
     if (bookmarked) {
       setAnnotations((list) =>
         list.filter((a) => !(a.doc === doc.id && a.chapter === chapter && a.kind === "bookmark")),
@@ -415,14 +423,14 @@ export default function App() {
     });
   }
   function onScroll() {
-    if (!reader.current || paged || fixedPDF) return;
+    if (!doc || !reader.current || paged || fixedPDF) return;
     const el = reader.current;
     const max = el.scrollHeight - el.clientHeight;
     if (max <= 0 || el.scrollTop < 30) return;
     const value =
       mainBook && chapter === 3
         ? Math.min(47, 42 + Math.floor((el.scrollTop / max) * 5))
-        : Math.min(100, Math.floor(((chapter + el.scrollTop / max) / chapterList.length) * 100));
+        : Math.min(100, Math.floor(((chapter + el.scrollTop / max) / Math.max(1, chapterList.length)) * 100));
     if (value > doc.progress)
       setDocuments((ds) =>
         ds.map((d) => (d.id === doc.id ? { ...d, progress: value, date: "Today" } : d)),
@@ -524,7 +532,7 @@ export default function App() {
   const resultQuery = query.trim().toLowerCase();
   const hits: { title: string; detail: string; meta: string; action: () => void }[] = [];
   if (resultQuery) {
-    for (const d of documents.filter((d) => search === "global" || d.id === doc.id)) {
+    for (const d of documents.filter((d) => search === "global" || d.id === doc?.id)) {
       if (`${d.title} ${d.author} ${d.format}`.toLowerCase().includes(resultQuery))
         hits.push({
           title: d.title,
@@ -569,7 +577,7 @@ export default function App() {
               setCollection(c);
             },
           });
-    for (const a of annotations.filter((a) => search === "global" || a.doc === doc.id))
+    for (const a of annotations.filter((a) => search === "global" || a.doc === doc?.id))
       if (`${a.passage} ${a.title ?? ""} ${a.note ?? ""}`.toLowerCase().includes(resultQuery))
         hits.push({
           title: a.title ?? "Saved passage",
@@ -632,7 +640,7 @@ export default function App() {
       (!noteFilter ||
         (noteGroup === "By document" ? a.doc === noteFilter : a.collection === noteFilter)),
   );
-  const primary = documents.find((d) => d.id === docId) ?? documents[0];
+  const primary = documents.find((d) => d.progress > 0) ?? documents[0];
   const readerStyle = {
     "--r-font": fonts[pref.font],
     "--r-size": `${pref.size}px`,
@@ -942,9 +950,9 @@ export default function App() {
               title="Local library and reading activity"
               onClick={() => navigate("Reading History")}
             >
-              <span className="avatar">A</span>
+              <span className="avatar">M</span>
               <span className="account-text">
-                <strong>Alex Morgan</strong>
+                <strong>My library</strong>
                 <small>
                   <i /> Local library
                 </small>
@@ -1590,8 +1598,8 @@ export default function App() {
                       <span>
                         <strong>Reading activity</strong>
                         <small>
-                          2h 15m this week · {documents.filter((d) => d.progress === 100).length}{" "}
-                          completed
+                          {documents.filter((d) => d.progress > 0).length} started ·{" "}
+                          {documents.filter((d) => d.progress === 100).length} completed
                         </small>
                       </span>
                       <button className="source-link" onClick={() => navigate("Reading History")}>
@@ -1821,7 +1829,10 @@ export default function App() {
                     </div>
                     <div className="history-top">
                       <span>
-                        <Clock3 size={17} /> <strong>2h 15m</strong> this week
+                        <BookOpen size={17} />{" "}
+                        <strong>
+                          {documents.filter((d) => d.progress > 0).length} started
+                        </strong>
                       </span>
                       <span>
                         <BookOpen size={17} />{" "}

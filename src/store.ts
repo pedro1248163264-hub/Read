@@ -1,6 +1,33 @@
+import { retiredDocIds } from "./content";
+
 const KEY = "margem-state-v1";
+const retired = new Set(retiredDocIds);
+
+function cleanSaved(state: any) {
+  if (!state || typeof state !== "object") return {};
+  const documents = Array.isArray(state.documents)
+    ? state.documents.filter((d: any) => d && !retired.has(d.id))
+    : state.documents;
+  const annotations = Array.isArray(state.annotations)
+    ? state.annotations.filter(
+        (a: any) => a && !retired.has(a.doc) && !["a1", "a2", "a3"].includes(a.id),
+      )
+    : state.annotations;
+  const positions =
+    state.positions && typeof state.positions === "object"
+      ? Object.fromEntries(Object.entries(state.positions).filter(([id]) => !retired.has(id)))
+      : state.positions;
+  return {
+    ...state,
+    documents,
+    annotations,
+    positions,
+    docId: retired.has(state.docId) ? "" : state.docId,
+  };
+}
+
 export let saved: any = {};
-try { saved = JSON.parse(localStorage.getItem(KEY) ?? "{}") ?? {}; } catch { saved = {}; }
+try { saved = cleanSaved(JSON.parse(localStorage.getItem(KEY) ?? "{}") ?? {}); } catch { saved = {}; }
 
 export function save(state: object) {
   try { localStorage.setItem(KEY, JSON.stringify(state)); return true; } catch { return false; }
