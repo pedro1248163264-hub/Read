@@ -784,6 +784,27 @@ kbd {
   height: 100%;
   border: 0;
 }
+.pdf-site-page {
+  box-sizing: border-box;
+  display: flex;
+  justify-content: center;
+  min-height: 100%;
+  padding: 26px 24px 42px;
+}
+.pdf-site-page canvas {
+  display: block;
+  max-width: none;
+  height: auto;
+  background: #fff;
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+}
+.pdf-site-page.pdf-theme-sepia canvas {
+  filter: sepia(.72) saturate(.72);
+}
+.pdf-site-page.pdf-theme-dark canvas {
+  filter: invert(.88) hue-rotate(180deg);
+}
 .pdf-sheet {
   width: min(650px, 93%);
   background: var(--paper);

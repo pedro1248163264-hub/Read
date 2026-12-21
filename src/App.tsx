@@ -47,6 +47,9 @@ import {
 import type { Annotation, Doc } from "./content";
 import { saved, save, putFile, removeFile } from "./store";
 import { Brand, Cover, Empty, FormattedNote, IconButton, Modal, Progress } from "./ui";
+import { getDocument, GlobalWorkerOptions } from "pdfjs-dist";
+import pdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+GlobalWorkerOptions.workerSrc = pdfWorker;
 
 const nav = [
   ["Home", House],
@@ -144,6 +147,7 @@ export default function App() {
   const [docDialog, setDocDialog] = useState<{ action: string; id: string } | null>(null);
   const [dialogValue, setDialogValue] = useState("");
   const [toast, setToast] = useState("");
+  const [pdfPageCount, setPdfPageCount] = useState(1);
   const reader = useRef<HTMLDivElement>(null);
   const article = useRef<HTMLElement>(null);
   const files = useRef<HTMLInputElement>(null);
@@ -171,7 +175,7 @@ export default function App() {
     : mainBook
       ? chapters
       : pdf
-        ? ["Overview", "Main findings", "References"]
+        ? Array.from({ length: pdfPageCount }, (_, i) => `Page ${i + 1}`)
         : ["Opening notes", "A closer look", "Afterword"];
   const currentChapter = chapterList[chapter] ?? chapterList[0] ?? "";
   const paged = pref.mode === "Paginated" && !pdf;
@@ -1104,10 +1108,14 @@ export default function App() {
                 }}
               >
                 {fixedPDF ? (
-                  <iframe
-                    className="pdf-frame"
-                    title={doc.title}
-                    src={`${doc.url}#page=${chapter + 1}&zoom=${pdfZoom}`}
+                  <PdfPage
+                    key={`${doc.id}-${chapter}`}
+                    url={doc.url!}
+                    page={chapter + 1}
+                    fit={pref.fit}
+                    zoom={pref.zoom}
+                    theme={pref.theme}
+                    onPageCount={setPdfPageCount}
                   />
                 ) : (
                   <article
@@ -2420,6 +2428,67 @@ export default function App() {
           <IconButton icon={X} label="Dismiss notification" onClick={() => setToast("")} />
         </div>
       )}
+    </div>
+  );
+}
+
+function PdfPage({
+  url,
+  page,
+  fit,
+  zoom,
+  theme,
+  onPageCount,
+}: {
+  url: string;
+  page: number;
+  fit: string;
+  zoom: number;
+  theme: string;
+  onPageCount: (count: number) => void;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let cancelled = false;
+    let task: ReturnType<typeof getDocument> | undefined;
+    const draw = async () => {
+      if (!host.current || !canvas.current) return;
+      try {
+        task = getDocument(url);
+        const pdf = await task.promise;
+        if (cancelled) return;
+        onPageCount(pdf.numPages);
+        const pdfPage = await pdf.getPage(page);
+        if (cancelled || !host.current || !canvas.current) return;
+        const base = pdfPage.getViewport({ scale: 1 });
+        const widthScale = Math.max(0.25, (host.current.clientWidth - 48) / base.width);
+        const scale = (fit === "Fit page" ? widthScale : widthScale) * (fit === "Custom zoom" ? zoom / 100 : 1);
+        const viewport = pdfPage.getViewport({ scale });
+        const outputScale = window.devicePixelRatio || 1;
+        const target = canvas.current;
+        target.width = Math.floor(viewport.width * outputScale);
+        target.height = Math.floor(viewport.height * outputScale);
+        target.style.width = `${viewport.width}px`;
+        target.style.height = `${viewport.height}px`;
+        const context = target.getContext("2d");
+        if (!context) throw new Error("Canvas unavailable");
+        await pdfPage.render({ canvasContext: context, viewport, transform: outputScale !== 1 ? [outputScale, 0, 0, outputScale, 0, 0] : undefined }).promise;
+        setError("");
+      } catch {
+        if (!cancelled) setError("This PDF could not be rendered.");
+      }
+    };
+    draw();
+    return () => {
+      cancelled = true;
+      task?.destroy();
+    };
+  }, [url, page, fit, zoom, onPageCount]);
+  return (
+    <div ref={host} className={`pdf-site-page pdf-theme-${theme}`}>
+      {error ? <p role="alert">{error}</p> : <canvas ref={canvas} aria-label={`PDF page ${page}`} />}
     </div>
   );
 }
