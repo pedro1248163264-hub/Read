@@ -228,7 +228,10 @@ export default function App() {
     setChapter(nextChapter);
     setPage(nextPage);
     setScreen("Reader");
-    setImmersive(true);
+    // Nunca entre no modo imersivo ao abrir um livro: se o conteúdo falhar
+    // (ex.: PDF em um navegador que não renderiza blob:), a tela fica em branco
+    // sem nenhum controle visível para voltar.
+    setImmersive(false);
     setAwake(false);
     setGuide(null);
     setSearch(null);
@@ -1002,6 +1005,13 @@ export default function App() {
                   label="Search this document"
                   onClick={() => openSearch("document")}
                 />
+                {fixedPDF && (
+                  <IconButton
+                    icon={ArrowUpRight}
+                    label="Open PDF in another tab"
+                    onClick={() => window.open(doc.url, "_blank", "noopener")}
+                  />
+                )}
                 <IconButton
                   icon={Bookmark}
                   label={bookmarked ? "Remove bookmark" : "Bookmark (Ctrl or Cmd + B)"}
@@ -1567,7 +1577,7 @@ export default function App() {
                           <div>
                             <span className="eyebrow">
                               {primary.format} <span className="divider-dot">·</span> LAST READ{" "}
-                              {primary.date.toUpperCase()}
+                              {(primary.date ?? "Today").toUpperCase()}
                             </span>
                             <h2>{primary.title}</h2>
                             <p>
@@ -1911,7 +1921,7 @@ export default function App() {
                             d.progress > 0 &&
                             (historyFilter === "All dates" ||
                               historyFilter === d.date ||
-                              (historyFilter === "Earlier" && d.date.startsWith("May")) ||
+                              (historyFilter === "Earlier" && d.date?.startsWith("May")) ||
                               (historyFilter === "Completed" && d.progress === 100)),
                         )
                         .map((d) => (
@@ -1941,7 +1951,7 @@ export default function App() {
                         d.progress > 0 &&
                         (historyFilter === "All dates" ||
                           historyFilter === d.date ||
-                          (historyFilter === "Earlier" && d.date.startsWith("May")) ||
+                          (historyFilter === "Earlier" && d.date?.startsWith("May")) ||
                           (historyFilter === "Completed" && d.progress === 100)),
                     ) && (
                       <Empty

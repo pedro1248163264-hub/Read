@@ -1,4 +1,4 @@
-const CACHE = "margem-v1";
+const CACHE = "margem-v2";
 
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
