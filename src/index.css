@@ -791,6 +791,13 @@ kbd {
   min-height: 100%;
   padding: 26px 24px 42px;
 }
+.pdf-loading {
+  display: grid;
+  min-height: 100%;
+  place-items: center;
+  color: var(--muted);
+  font: 14px/1.5 var(--font-sans);
+}
 .pdf-site-page canvas {
   display: block;
   max-width: none;
@@ -798,6 +805,65 @@ kbd {
   background: #fff;
   border: 1px solid var(--border);
   box-shadow: var(--shadow);
+}
+.pdf-page-canvas {
+  position: relative;
+  align-self: flex-start;
+  flex: none;
+  line-height: 0;
+  box-shadow: var(--shadow);
+}
+.pdf-page-canvas canvas {
+  position: relative;
+  z-index: 1;
+  border: 0;
+  box-shadow: none;
+}
+.pdf-page-canvas .textLayer {
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  transform-origin: 0 0;
+  line-height: 1;
+  user-select: text;
+  z-index: 2;
+}
+.pdf-page-canvas .textLayer :is(span, br) {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0 0;
+}
+.pdf-page-canvas .textLayer > :not(.markedContent),
+.pdf-page-canvas .textLayer .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  --scale-x: 1;
+  --rotate: 0deg;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+.pdf-missing {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 12px;
+  min-height: 100%;
+  padding: 36px;
+  color: var(--muted);
+  text-align: center;
+}
+.pdf-missing h2 {
+  color: var(--text);
+  font: 600 24px/1.25 var(--font-serif);
+}
+.pdf-missing p {
+  max-width: 420px;
+  line-height: 1.6;
 }
 .pdf-site-page.pdf-theme-sepia canvas {
   filter: sepia(.72) saturate(.72);

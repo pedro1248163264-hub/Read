@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties, ChangeEvent, ReactNode } from "react";
 import {
   ArrowDownToLine,
@@ -15,6 +15,7 @@ import {
   Columns2,
   Ellipsis,
   Files,
+  FileText,
   Folder,
   Highlighter,
   House,
@@ -47,9 +48,7 @@ import {
 import type { Annotation, Doc } from "./content";
 import { saved, save, putFile, removeFile } from "./store";
 import { Brand, Cover, Empty, FormattedNote, IconButton, Modal, Progress } from "./ui";
-import { getDocument, GlobalWorkerOptions } from "pdfjs-dist";
-import pdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-GlobalWorkerOptions.workerSrc = pdfWorker;
+const PdfPage = lazy(() => import("./PdfPage"));
 
 const nav = [
   ["Home", House],
@@ -105,13 +104,19 @@ type Position = { chapter: number; page: number; scroll: number };
 
 export default function App() {
   const [documents, setDocuments] = useState<Doc[]>(saved.documents ?? []);
-  const [screen, setScreen] = useState<string>(
-    ["Home", "Library", "Collections", "Highlights", "Notes", "Reading History", "Settings"].includes(
-      saved.pref?.startup,
+  const [screen, setScreen] = useState<string>(() => {
+    const startup = saved.pref?.startup;
+    if (startup === "Last document") {
+      return saved.docId && saved.documents?.some((item: Doc) => item.id === saved.docId)
+        ? "Reader"
+        : "Home";
+    }
+    return ["Home", "Library", "Collections", "Highlights", "Notes", "Reading History", "Settings"].includes(
+      startup,
     )
-      ? saved.pref.startup
-      : "Home",
-  );
+      ? startup
+      : "Home";
+  });
   const [docId, setDocId] = useState<string>(saved.docId ?? "");
   const [chapter, setChapter] = useState<number>(saved.chapter ?? 0);
   const [page, setPage] = useState<number>(saved.page ?? 0);
@@ -148,6 +153,8 @@ export default function App() {
   const [dialogValue, setDialogValue] = useState("");
   const [toast, setToast] = useState("");
   const [pdfPageCount, setPdfPageCount] = useState(1);
+  const [pdfTextIndex, setPdfTextIndex] = useState<{ docId: string; pages: string[] } | null>(null);
+  const [indexingPdf, setIndexingPdf] = useState(false);
   const reader = useRef<HTMLDivElement>(null);
   const article = useRef<HTMLElement>(null);
   const files = useRef<HTMLInputElement>(null);
@@ -162,14 +169,6 @@ export default function App() {
   const mainBook = doc?.id === "money";
   const pdf = doc?.format === "PDF";
   const fixedPDF = !!doc && pdf && !!doc.url;
-  const pdfZoom =
-    pref.fit === "Fit page"
-      ? "page-fit"
-      : pref.fit === "Fit width"
-        ? "page-width"
-        : pref.fit === "Crop margins"
-          ? Math.max(125, pref.zoom)
-          : pref.zoom;
   const chapterList = !doc
     ? []
     : mainBook
@@ -187,6 +186,10 @@ export default function App() {
   const bookmarked = activeAnnotations.some((a) => a.chapter === chapter && a.kind === "bookmark");
   const set = <K extends keyof Prefs>(key: K, value: Prefs[K]) =>
     setPref((p) => ({ ...p, [key]: value }));
+  const onPdfPageCount = useCallback((count: number) => {
+    setPdfPageCount(count);
+    setChapter((current) => Math.min(current, count - 1));
+  }, []);
   const notify = (message: string) => {
     setToast(message);
     window.clearTimeout(feedback.current);
@@ -229,6 +232,7 @@ export default function App() {
             : 0;
     pending.current = { anchor, scroll: target === undefined ? (savedPos?.scroll ?? 0) : 0 };
     setDocId(id);
+    if (documents.find((item) => item.id === id)?.format === "PDF") setPdfPageCount(1);
     setChapter(nextChapter);
     setPage(nextPage);
     setScreen("Reader");
@@ -262,15 +266,20 @@ export default function App() {
     const all = docId ? { ...positions, [docId]: { chapter, page, scroll } } : positions;
     save({ documents, annotations, pref, positions: all, docId, chapter, page, scroll });
   };
+  const persistRef = useRef(persist);
+  persistRef.current = persist;
   useEffect(() => {
-    persist();
-    const timer = window.setInterval(persist, 2000);
-    window.addEventListener("pagehide", persist);
+    const timer = window.setInterval(() => persistRef.current(), 2000);
+    const onPageHide = () => persistRef.current();
+    window.addEventListener("pagehide", onPageHide);
     return () => {
       window.clearInterval(timer);
-      window.removeEventListener("pagehide", persist);
+      window.removeEventListener("pagehide", onPageHide);
     };
-  });
+  }, []);
+  useEffect(() => {
+    persist();
+  }, [documents, annotations, pref, positions, docId, chapter, page]);
   function jump(next: number, nextPage = 0, anchor?: string) {
     if (!doc || next < 0 || next >= chapterList.length) return;
     remember();
@@ -312,6 +321,38 @@ export default function App() {
     const t = setTimeout(() => setLoading(false), 150);
     return () => clearTimeout(t);
   }, [query, search]);
+  useEffect(() => {
+    if (search !== "document" || !pdf || !doc?.url || pdfTextIndex?.docId === doc.id) return;
+    let cancelled = false;
+    let destroy: (() => void) | undefined;
+    setIndexingPdf(true);
+    const indexPDF = async () => {
+      const { getDocument } = await import("./pdf-engine");
+      if (cancelled) return;
+      const task = getDocument(doc.url!);
+      destroy = () => void task.destroy().catch(() => {});
+      const source = await task.promise;
+      const pages: string[] = [];
+      for (let number = 1; number <= source.numPages; number++) {
+        if (cancelled) return;
+        const content = await (await source.getPage(number)).getTextContent();
+        pages.push(content.items.map((item) => ("str" in item ? item.str : "")).join(" "));
+      }
+      if (!cancelled) setPdfTextIndex({ docId: doc.id, pages });
+    };
+    void indexPDF()
+      .catch(() => {
+        if (!cancelled) setPdfTextIndex({ docId: doc.id, pages: [] });
+      })
+      .finally(() => {
+        if (!cancelled) setIndexingPdf(false);
+      });
+    return () => {
+      cancelled = true;
+      destroy?.();
+      setIndexingPdf(false);
+    };
+  }, [search, pdf, doc?.id, doc?.url, pdfTextIndex?.docId]);
   function addAnnotation(kind: Annotation["kind"], color = "yellow") {
     if (!doc) return;
     const picked = sel;
@@ -561,7 +602,9 @@ export default function App() {
           action: () => openDoc(d.id),
         });
       const passages =
-        d.id === "money"
+        d.format === "PDF" && pdfTextIndex?.docId === d.id
+          ? pdfTextIndex.pages.map((text, index) => ({ text, index, anchor: "p0" }))
+          : d.id === "money"
           ? [
               ...moneyParagraphs.map((text, i) => ({ text, index: 3, anchor: `p${i}` })),
               ...chapters.map((name, i) => ({
@@ -1108,15 +1151,31 @@ export default function App() {
                 }}
               >
                 {fixedPDF ? (
-                  <PdfPage
-                    key={`${doc.id}-${chapter}`}
-                    url={doc.url!}
-                    page={chapter + 1}
-                    fit={pref.fit}
-                    zoom={pref.zoom}
-                    theme={pref.theme}
-                    onPageCount={setPdfPageCount}
-                  />
+                  <Suspense fallback={<div className="pdf-loading" role="status">Opening PDF…</div>}>
+                    <PdfPage
+                      key={`${doc.id}-${chapter}`}
+                      url={doc.url!}
+                      page={chapter + 1}
+                      fit={pref.fit}
+                      zoom={pref.zoom}
+                      theme={pref.theme}
+                      onPageCount={onPdfPageCount}
+                      articleRef={article}
+                      onSelect={onSelect}
+                    />
+                  </Suspense>
+                ) : pdf ? (
+                  <div className="pdf-missing">
+                    <FileText size={30} strokeWidth={1.2} />
+                    <h2>PDF file unavailable</h2>
+                    <p>
+                      The file is no longer stored in this browser. Import it again to continue
+                      reading.
+                    </p>
+                    <button className="button primary" onClick={() => setImportOpen(true)}>
+                      <Upload size={16} /> Import PDF again
+                    </button>
+                  </div>
                 ) : (
                   <article
                     ref={article}
@@ -1442,8 +1501,8 @@ export default function App() {
                         ])}
                         {slider("Zoom", "zoom", 60, 180, 5, "%")}
                         <p className="muted">
-                          PDFs keep their original page layout. Margin crop is a zoom preview; exact
-                          behavior depends on your browser’s PDF viewer.
+                          The PDF stays in its original page layout. Fit and zoom are rendered by
+                          Margem and follow the reader window size.
                         </p>
                       </>
                     ) : (
@@ -1982,6 +2041,7 @@ export default function App() {
                         {choice("Open on startup", "startup", ["Last document", "Home", "Library"])}
                         {choice("Library view", "view", ["Grid", "List"])}
                         {choice("Language", "language", ["English", "Português", "Español"])}
+                        <p className="muted">Language selection is saved; translations are still in progress.</p>
                         <details>
                           <summary>Keyboard shortcuts</summary>
                           {[
@@ -2136,7 +2196,7 @@ export default function App() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (!loading) hits[0]?.action();
+              if (!loading && !indexingPdf) hits[0]?.action();
             }}
           >
             <label className="field search-field">
@@ -2150,7 +2210,7 @@ export default function App() {
                     : "Find a word or passage…"
                 }
                 onKeyDown={(e) => {
-                  if (e.key === "ArrowDown" && !loading) {
+                  if (e.key === "ArrowDown" && !loading && !indexingPdf) {
                     e.preventDefault();
                     document
                       .querySelector<HTMLButtonElement>("#margem-search-results button")
@@ -2177,9 +2237,9 @@ export default function App() {
                 document.querySelector<HTMLInputElement>(".search-field input")?.focus();
             }}
           >
-            {loading ? (
+            {loading || indexingPdf ? (
               <p className="search-status" role="status">
-                Looking through your reading room…
+                {indexingPdf ? "Indexing PDF pages…" : "Looking through your reading room…"}
               </p>
             ) : !resultQuery ? (
               <Empty
@@ -2428,67 +2488,6 @@ export default function App() {
           <IconButton icon={X} label="Dismiss notification" onClick={() => setToast("")} />
         </div>
       )}
-    </div>
-  );
-}
-
-function PdfPage({
-  url,
-  page,
-  fit,
-  zoom,
-  theme,
-  onPageCount,
-}: {
-  url: string;
-  page: number;
-  fit: string;
-  zoom: number;
-  theme: string;
-  onPageCount: (count: number) => void;
-}) {
-  const host = useRef<HTMLDivElement>(null);
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    let cancelled = false;
-    let task: ReturnType<typeof getDocument> | undefined;
-    const draw = async () => {
-      if (!host.current || !canvas.current) return;
-      try {
-        task = getDocument(url);
-        const pdf = await task.promise;
-        if (cancelled) return;
-        onPageCount(pdf.numPages);
-        const pdfPage = await pdf.getPage(page);
-        if (cancelled || !host.current || !canvas.current) return;
-        const base = pdfPage.getViewport({ scale: 1 });
-        const widthScale = Math.max(0.25, (host.current.clientWidth - 48) / base.width);
-        const scale = (fit === "Fit page" ? widthScale : widthScale) * (fit === "Custom zoom" ? zoom / 100 : 1);
-        const viewport = pdfPage.getViewport({ scale });
-        const outputScale = window.devicePixelRatio || 1;
-        const target = canvas.current;
-        target.width = Math.floor(viewport.width * outputScale);
-        target.height = Math.floor(viewport.height * outputScale);
-        target.style.width = `${viewport.width}px`;
-        target.style.height = `${viewport.height}px`;
-        const context = target.getContext("2d");
-        if (!context) throw new Error("Canvas unavailable");
-        await pdfPage.render({ canvasContext: context, viewport, transform: outputScale !== 1 ? [outputScale, 0, 0, outputScale, 0, 0] : undefined }).promise;
-        setError("");
-      } catch {
-        if (!cancelled) setError("This PDF could not be rendered.");
-      }
-    };
-    draw();
-    return () => {
-      cancelled = true;
-      task?.destroy();
-    };
-  }, [url, page, fit, zoom, onPageCount]);
-  return (
-    <div ref={host} className={`pdf-site-page pdf-theme-${theme}`}>
-      {error ? <p role="alert">{error}</p> : <canvas ref={canvas} aria-label={`PDF page ${page}`} />}
     </div>
   );
 }
