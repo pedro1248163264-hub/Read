@@ -8,6 +8,8 @@ const cleanPosition = (value: any) => {
     chapter: Number.isInteger(value.chapter) && value.chapter >= 0 ? value.chapter : 0,
     page: Number.isInteger(value.page) && value.page >= 0 ? value.page : 0,
     scroll: Number.isFinite(value.scroll) && value.scroll >= 0 ? value.scroll : 0,
+    ...(typeof value.cfi === "string" ? { cfi: value.cfi } : {}),
+    ...(Number.isFinite(value.progress) ? { progress: Math.max(0, Math.min(100, value.progress)) } : {}),
   };
 };
 

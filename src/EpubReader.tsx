@@ -48,35 +48,48 @@ type EpubBook = {
 
 declare global {
   interface Window {
-    ePub?: (url: string) => EpubBook;
+    ePub?: (url: string, options?: Record<string, unknown>) => EpubBook;
+    JSZip?: new () => unknown;
   }
 }
 
-function scriptUrl() {
-  return new URL(
-    `${import.meta.env.BASE_URL}vendor/epubjs-0.3.93/epub.min.js`,
-    document.baseURI,
-  ).href;
+function localAsset(path: string) {
+  return new URL(`${import.meta.env.BASE_URL}vendor/${path}`, document.baseURI).href;
 }
 
-let libraryPromise: Promise<(url: string) => EpubBook> | undefined;
+let libraryPromise: Promise<(url: string, options?: Record<string, unknown>) => EpubBook> | undefined;
+let zipPromise: Promise<void> | undefined;
+function loadScript(src: string) {
+  return new Promise<void>((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = src;
+    script.async = true;
+    script.onload = () => resolve();
+    script.onerror = () => {
+      script.remove();
+      reject(new Error("A reader library could not be loaded."));
+    };
+    document.head.append(script);
+  });
+}
 function loadLibrary() {
-  if (window.ePub) return Promise.resolve(window.ePub);
+  if (window.ePub && window.JSZip) return Promise.resolve(window.ePub);
+  if (!zipPromise) {
+    zipPromise = window.JSZip
+      ? Promise.resolve()
+      : loadScript(localAsset("jszip-3.10.1/jszip.min.js"));
+    zipPromise.catch(() => { zipPromise = undefined; });
+  }
   if (!libraryPromise) {
-    libraryPromise = new Promise((resolve, reject) => {
-      const script = document.createElement("script");
-      script.src = scriptUrl();
-      script.async = true;
-      script.onload = () => {
-        if (window.ePub) resolve(window.ePub);
-        else reject(new Error("The EPUB reader did not initialize."));
-      };
-      script.onerror = () => {
-        script.remove();
-        libraryPromise = undefined;
-        reject(new Error("The EPUB reader could not be loaded."));
-      };
-      document.head.append(script);
+    libraryPromise = zipPromise.then(async () => {
+      if (!window.JSZip) throw new Error("The EPUB archive library did not initialize.");
+      if (!window.ePub) await loadScript(localAsset("epubjs-0.3.93/epub.min.js"));
+      if (!window.ePub) throw new Error("The EPUB reader did not initialize.");
+      return window.ePub;
+    }).catch((error) => {
+      libraryPromise = undefined;
+      zipPromise = undefined;
+      throw error;
     });
   }
   return libraryPromise;
@@ -89,7 +102,12 @@ function flattenToc(items: Array<any>, depth = 0): EpubTocItem[] {
   ]);
 }
 
-function applyTypography(rendition: EpubEventSource, style: CSSProperties) {
+function applyTypography(
+  rendition: EpubEventSource,
+  style: CSSProperties,
+  showImages: boolean,
+  showFootnotes: boolean,
+) {
   const custom = style as Record<string, unknown>;
   rendition.themes.default({
     body: {
@@ -100,12 +118,18 @@ function applyTypography(rendition: EpubEventSource, style: CSSProperties) {
       color: custom["--r-text"],
       background: custom["--r-background"],
       "max-width": custom["--r-width"],
+      "text-align": custom["--r-align"],
       margin: "0 auto",
       padding: "2.5em 1.8em",
     },
     "p, li, blockquote": { "margin-bottom": style["--r-space"] },
+    p: { "text-indent": custom["--r-indent"] },
     "a": { color: "inherit" },
     "::selection": { background: "#e9d9a9" },
+    "img": { display: showImages ? "initial" : "none" },
+    "aside[epub\\:type~='footnote'], [role='doc-footnote']": {
+      display: showFootnotes ? "initial" : "none",
+    },
   });
 }
 
@@ -116,6 +140,8 @@ export default function EpubReader({
   mode,
   readingStyle,
   language,
+  showImages,
+  showFootnotes,
   theme,
   annotations,
   onController,
@@ -132,6 +158,8 @@ export default function EpubReader({
   mode: "Paginated" | "Continuous";
   readingStyle: CSSProperties;
   language: string;
+  showImages: boolean;
+  showFootnotes: boolean;
   theme: string;
   annotations: Annotation[];
   onController: (controller: EpubController | null) => void;
@@ -169,7 +197,7 @@ export default function EpubReader({
     const open = async () => {
       const factory = await loadLibrary();
       if (cancelled || !root.current) return;
-      book = factory(url);
+      book = factory(url, { openAs: "epub" });
       bookRef.current = book;
       await book.ready;
       if (cancelled) return;
@@ -193,7 +221,7 @@ export default function EpubReader({
         allowScriptedContent: false,
       });
       renditionRef.current = rendition;
-      applyTypography(rendition, readingStyle);
+      applyTypography(rendition, readingStyle, showImages, showFootnotes);
       relocate = (location: any) => {
         const start = location?.start;
         if (!start?.cfi) return;
@@ -257,8 +285,8 @@ export default function EpubReader({
 
   useEffect(() => {
     const rendition = renditionRef.current;
-    if (rendition) applyTypography(rendition, readingStyle);
-  }, [readingStyle]);
+    if (rendition) applyTypography(rendition, readingStyle, showImages, showFootnotes);
+  }, [readingStyle, showImages, showFootnotes]);
 
   useEffect(() => {
     const rendition = renditionRef.current;
@@ -270,7 +298,13 @@ export default function EpubReader({
     for (const annotation of annotations) {
       if (annotation.kind !== "highlight" || !annotation.cfi) continue;
       rendition.annotations.highlight(annotation.cfi, {
-        fill: annotation.color === "yellow" ? "#e9d9a9" : annotation.color,
+        fill: {
+          yellow: "#e9d9a9",
+          green: "#b9d7bd",
+          pink: "#e8bec7",
+          blue: "#bdd6e5",
+          lavender: "#d3c7e7",
+        }[annotation.color] ?? "#e9d9a9",
         "fill-opacity": "0.55",
       });
       appliedAnnotations.current.set(annotation.id, annotation.cfi);
@@ -292,7 +326,7 @@ export default function EpubReader({
         const sections = book.spine.spineItems;
         const matches = await Promise.all(
           sections.map(async (section, chapter) => {
-            const found = await section.find(query.trim());
+            const found = await Promise.resolve(section.find(query.trim())).catch(() => []);
             return found.map((item) => ({ chapter, href: section.href, cfi: item.cfi, excerpt: item.excerpt }));
           }),
         );

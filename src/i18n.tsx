@@ -60,15 +60,28 @@ const pt: Record<string, string> = {
   Annotations: "Marcações",
   "Reading guide": "Guia de leitura",
   "Close reading guide": "Fechar guia de leitura",
+  "Margem home": "Início do Margem",
+  "Back to library": "Voltar à biblioteca",
+  "Open PDF in another tab": "Abrir PDF em outra aba",
+  "Toggle reading guide": "Alternar guia de leitura",
+  "Close reading settings": "Fechar configurações de leitura",
+  "Custom background color": "Cor de fundo personalizada",
+  "Custom letter color": "Cor personalizada do texto",
+  "Note text": "Texto da nota",
+  "Document title": "Título do documento",
+  "Close dialog": "Fechar janela",
   "Fixed-layout document": "Documento com layout fixo",
   "One chapter at a time.": "Um capítulo de cada vez.",
   "Fixed layout": "Layout fixo",
   "Continuous reading": "Leitura contínua",
   "Previous page": "Página anterior",
   "Next page": "Próxima página",
+  "Previous page (Left arrow)": "Página anterior (seta para a esquerda)",
+  "Next page (Right arrow)": "Próxima página (seta para a direita)",
   "Previous chapter": "Capítulo anterior",
   "Next chapter": "Próximo capítulo",
   "Immersive reading": "Leitura imersiva",
+  "Immersive reading (Ctrl+Shift+Enter)": "Leitura imersiva (Ctrl+Shift+Enter)",
   "Exit immersive mode": "Sair do modo imersivo",
   "More reading options": "Mais opções de leitura",
   "Highlights & notes": "Trechos e notas",
@@ -93,6 +106,7 @@ const pt: Record<string, string> = {
   "Crop margins": "Cortar margens",
   Zoom: "Zoom",
   Navigation: "Navegação",
+  "Default navigation": "Navegação padrão",
   Continuous: "Contínua",
   Paginated: "Paginada",
   Alignment: "Alinhamento",
@@ -125,6 +139,7 @@ const pt: Record<string, string> = {
   "The original file is no longer stored in this browser. Import it again to continue reading.": "O arquivo original não está mais salvo neste navegador. Importe-o novamente para continuar a leitura.",
   "Import file again": "Importar arquivo novamente",
   "Recognize text on this page": "Reconhecer texto desta página",
+  "Read as reflowable text": "Ler como texto refluído",
   "View original PDF page": "Ver página original do PDF",
   "Search this book": "Buscar neste livro",
   English: "Inglês",
@@ -176,6 +191,7 @@ const pt: Record<string, string> = {
   "This PDF could not be rendered.": "Não foi possível exibir este PDF.",
   "Text could not be extracted from this PDF page.": "Não foi possível extrair texto desta página do PDF.",
   "The PDF reader could not be loaded. Return to the library and try opening the document again.": "Não foi possível carregar o leitor de PDF. Volte à biblioteca e abra o documento novamente.",
+  "The reader could not be loaded. Return to the library and try opening the document again.": "Não foi possível carregar o leitor. Volte à biblioteca e abra o documento novamente.",
   "The EPUB reader did not initialize.": "O leitor de EPUB não foi iniciado.",
   "The EPUB reader could not be loaded.": "Não foi possível carregar o leitor de EPUB.",
   "This EPUB could not be opened.": "Não foi possível abrir este EPUB.",
@@ -232,6 +248,8 @@ const pt: Record<string, string> = {
   "Highlight in blue": "Destacar em azul",
   "Highlight in lavender": "Destacar em lavanda",
   "Document": "Documento",
+  "DOCUMENT": "DOCUMENTO",
+  "Read": "Lido",
   "Chapter 01": "Capítulo 01",
   "Page 01": "Página 01",
   "Search anything": "Buscar em tudo",
@@ -249,7 +267,6 @@ const pt: Record<string, string> = {
   "Custom colors": "Cores personalizadas",
   Background: "Fundo",
   "Letter color": "Cor do texto",
-  "Type and spacing": "Fonte e espaçamento",
   Typography: "Tipografia",
   "Decrease font size": "Diminuir fonte",
   "Increase font size": "Aumentar fonte",
@@ -321,6 +338,25 @@ const pt: Record<string, string> = {
   "Reading": "Leitura",
   "Chapter": "Capítulo",
   "Page": "Página",
+  Light: "Claro",
+  Sepia: "Sépia",
+  Dark: "Escuro",
+  "Type and spacing": "Fonte e espaçamento",
+  "Save note": "Salvar nota",
+  "What did this passage make you think about?": "O que este trecho fez você pensar?",
+  Bold: "Negrito",
+  Italic: "Itálico",
+  Link: "Link",
+  "Remove “": "Remover “",
+  "” and its annotations from this library? The source file on your computer will stay unchanged.": "” e suas marcações desta biblioteca? O arquivo original no computador não será alterado.",
+  "A reader library could not be loaded.": "Não foi possível carregar a biblioteca de leitura.",
+  "The EPUB archive library did not initialize.": "A biblioteca de arquivos EPUB não foi iniciada.",
+  "Copied to clipboard": "Copiado para a área de transferência",
+  "Clipboard unavailable": "Área de transferência indisponível",
+  "PDF PAGE": "PÁGINA DO PDF",
+  highlight: "trecho destacado",
+  note: "nota",
+  bookmark: "marcador",
 };
 
 function translate(value: string, language: string) {
@@ -335,6 +371,7 @@ function translate(value: string, language: string) {
   result = result.replace(/^Chapter (\d+)$/, "Capítulo $1");
   result = result.replace(/^Chapter (\d+) of (\d+)$/, "Capítulo $1 de $2");
   result = result.replace(/^Page (\d+)$/, "Página $1");
+  result = result.replace(/^PDF PAGE (\d+)$/, "PÁGINA DO PDF $1");
   result = result.replace(/^Recognizing pages… (\d+)%$/, "Reconhecendo páginas… $1%");
   result = result.replace(/^(\d+) scanned pages can be recognized locally to include them in search\.$/, "$1 páginas digitalizadas podem ser reconhecidas localmente para incluí-las na busca.");
   result = result.replace(/^Actions for (.+)$/, "Ações para $1");
@@ -343,6 +380,7 @@ function translate(value: string, language: string) {
   result = result.replace(/^(\d+) documents$/, "$1 documentos");
   result = result.replace(/^(\d+) document$/, "$1 documento");
   result = result.replace(/^(\d+)% complete$/, "$1% concluído");
+  result = result.replace(/% complete\b/g, "% concluído");
   result = result.replace(/^Search (notes|highlights)…$/, (_match, section: string) => `Buscar ${section === "notes" ? "notas" : "trechos destacados"}…`);
   result = result.replace(/^Search (notes|highlights)$/, (_match, section: string) => `Buscar ${section === "notes" ? "notas" : "trechos destacados"}`);
   result = result.replace(/^All (documents|collections)$/, (_match, section: string) => `Todos${section === "documents" ? " os documentos" : " as coleções"}`);

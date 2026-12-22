@@ -13,8 +13,18 @@ class ErrorBoundary extends React.Component<{ children: ReactNode }, { error: Er
     return { error };
   }
 
+  componentDidCatch(error: Error) {
+    console.error("Margem failed to render", error);
+  }
+
   render() {
     if (this.state.error) {
+      let english = false;
+      try {
+        english = JSON.parse(localStorage.getItem("margem-state-v1") ?? "{}").pref?.language === "English";
+      } catch {
+        // Keep the default Portuguese recovery screen if saved preferences cannot be read.
+      }
       return (
         <div
           style={{
@@ -29,8 +39,14 @@ class ErrorBoundary extends React.Component<{ children: ReactNode }, { error: Er
             background: "#f5f3ee",
           }}
         >
-          <h1 style={{ margin: 0, fontSize: 20 }}>Não foi possível abrir a biblioteca</h1>
-          <p style={{ margin: 0, color: "#68675e" }}>{this.state.error.message}</p>
+          <h1 style={{ margin: 0, fontSize: 20 }}>
+            {english ? "The reading room could not be opened" : "Não foi possível abrir a biblioteca"}
+          </h1>
+          <p style={{ margin: 0, color: "#68675e" }}>
+            {english
+              ? "An unexpected error prevented the reader from opening."
+              : "Um erro inesperado impediu a abertura do leitor."}
+          </p>
           <button
             style={{
               justifySelf: "center",
@@ -49,7 +65,7 @@ class ErrorBoundary extends React.Component<{ children: ReactNode }, { error: Er
               }
             }}
           >
-            Redefinir dados locais
+            {english ? "Reset local data" : "Redefinir dados locais"}
           </button>
         </div>
       );

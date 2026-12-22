@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createWriteStream } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, stat, writeFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, stat, writeFile, rm, rename, unlink, copyFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,7 +17,13 @@ async function download(url, destination) {
     throw new Error(`Could not download reader asset (${response.status}): ${url}`);
   }
   await mkdir(path.dirname(destination), { recursive: true });
-  await pipeline(Readable.fromWeb(response.body), createWriteStream(destination));
+  const temporary = `${destination}.${process.pid}.${Math.random().toString(36).slice(2)}.part`;
+  try {
+    await pipeline(Readable.fromWeb(response.body), createWriteStream(temporary));
+    await rename(temporary, destination);
+  } finally {
+    await unlink(temporary).catch(() => {});
+  }
 }
 
 async function extractNpmPackage(name, version, folder) {
@@ -36,8 +42,13 @@ async function copyIfMissing(source, destination) {
     return;
   } catch {
     await mkdir(path.dirname(destination), { recursive: true });
-    const { copyFile } = await import("node:fs/promises");
-    await copyFile(source, destination);
+    const temporary = `${destination}.${process.pid}.${Math.random().toString(36).slice(2)}.part`;
+    try {
+      await copyFile(source, temporary);
+      await rename(temporary, destination);
+    } finally {
+      await unlink(temporary).catch(() => {});
+    }
   }
 }
 
@@ -62,9 +73,12 @@ async function findFiles(folder, pattern) {
 }
 
 try {
+  await mkdir(vendorRoot, { recursive: true });
   const epubVersion = "0.3.93";
+  const jszipVersion = "3.10.1";
   const tesseractVersion = "7.0.0";
   const epubTarget = path.join(vendorRoot, `epubjs-${epubVersion}`, "epub.min.js");
+  const jszipTarget = path.join(vendorRoot, `jszip-${jszipVersion}`, "jszip.min.js");
   const tesseractTarget = path.join(vendorRoot, `tesseract-${tesseractVersion}`);
   const languages = ["eng", "por"];
 
@@ -77,6 +91,14 @@ try {
       epubTarget,
     );
     await copyLicense(epubPackage, "epubjs");
+  }
+
+  try {
+    await stat(jszipTarget);
+  } catch {
+    const jszipPackage = await extractNpmPackage("jszip", jszipVersion, "jszip");
+    await copyIfMissing(path.join(jszipPackage, "dist", "jszip.min.js"), jszipTarget);
+    await copyLicense(jszipPackage, "jszip");
   }
 
   const tesseractFiles = [
@@ -151,7 +173,7 @@ try {
 
   await writeFile(
     path.join(vendorRoot, "reader-assets.json"),
-    JSON.stringify({ epubjs: epubVersion, tesseract: tesseractVersion, languages }, null, 2),
+    JSON.stringify({ epubjs: epubVersion, jszip: jszipVersion, tesseract: tesseractVersion, languages }, null, 2),
   );
   process.stdout.write("Local EPUB and OCR assets are ready.\n");
 } finally {

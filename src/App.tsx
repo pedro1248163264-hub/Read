@@ -92,6 +92,7 @@ type Prefs = typeof defaults;
 type Sel = { text: string; anchor: string; offset?: number; cfi?: string; x: number; y: number };
 type Position = { chapter: number; page: number; scroll: number; cfi?: string; progress?: number };
 type EpubSection = { label: string; href: string };
+const ocrCacheKey = (id: string, page: number) => `${id}:page:${page}:ocr-por-eng-v1`;
 
 class PdfLoadBoundary extends Component<{ children: ReactNode; language: string }, { failed: boolean }> {
   state = { failed: false };
@@ -115,7 +116,15 @@ class PdfLoadBoundary extends Component<{ children: ReactNode; language: string 
 }
 
 export default function App() {
-  const [documents, setDocuments] = useState<Doc[]>(saved.documents ?? []);
+  const [documents, setDocuments] = useState<Doc[]>(() =>
+    (saved.documents ?? []).map((item: Doc) => ({
+      ...item,
+      author: item.author === "Local document" ? "" : item.author ?? "",
+      collection: item.collection === "Books to Read" && saved.pref?.language !== "English"
+        ? "Livros para ler"
+        : item.collection ?? "",
+    })),
+  );
   const [screen, setScreen] = useState<string>(() => {
     const startup = saved.pref?.startup;
     if (startup === "Last document") {
@@ -300,8 +309,13 @@ export default function App() {
     setPositions((p) => ({ ...p, [doc.id]: position }));
     prev.current = { doc: doc.id, ...position };
   };
+  function leaveFullscreen() {
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+  }
   function navigate(next: string) {
     remember();
+    leaveFullscreen();
+    if (next !== "Reader" && ocrBusy) cancelOcrWork();
     if (next === "Reader" && !doc) {
       setScreen("Library");
       return;
@@ -319,6 +333,8 @@ export default function App() {
   }
   function openDoc(id: string, target?: number, anchor?: string, restore?: Position) {
     remember();
+    leaveFullscreen();
+    if (docId !== id && ocrBusy) cancelOcrWork();
     const currentPosition =
       readerVisible && doc?.id === id
         ? {
@@ -439,6 +455,7 @@ export default function App() {
     setSel(null);
   }
   useEffect(() => {
+    if (search === "document" && epub) return;
     if (!search || !query.trim()) {
       setLoading(false);
       return;
@@ -465,9 +482,26 @@ export default function App() {
         const content = await (await source.getPage(number)).getTextContent();
         const pageText = content.items.map((item) => ("str" in item ? item.str : "")).join(" ").trim();
         pages.push(pageText);
-        if (!pageText) scanned.push(number);
+        if (pageText.replace(/\s/g, "").length < 32) scanned.push(number);
       }
       if (!cancelled) {
+        const cachedResults = await Promise.all(scanned.map(async (page) => {
+          try {
+            return [page, await getOcr<OcrPage>(ocrCacheKey(doc.id, page))] as const;
+          } catch {
+            return [page, undefined] as const;
+          }
+        }));
+        if (cancelled) return;
+        const cachedPages: Record<number, OcrPage> = {};
+        for (const [page, result] of cachedResults) {
+          if (!result) continue;
+          if (page === pdfPositionRef.current.chapter + 1 && pdfPositionRef.current.docId === doc.id) {
+            cachedPages[page] = result;
+          }
+          pages[page - 1] = result.text;
+        }
+        setOcrPages(cachedPages);
         setPdfTextIndex({ docId: doc.id, pages });
         setPdfScannedPages({ docId: doc.id, pages: scanned });
       }
@@ -486,8 +520,27 @@ export default function App() {
     };
   }, [search, pdf, doc?.id, doc?.url, pdfTextIndex?.docId]);
   useEffect(() => {
+    if (!pdf || !doc?.url) return;
+    const targetDocId = doc.id;
+    const pageNumber = chapter + 1;
+    let cancelled = false;
+    setOcrPages({});
+    void getOcr<OcrPage>(ocrCacheKey(targetDocId, pageNumber)).then((result) => {
+      if (
+        result &&
+        !cancelled &&
+        pdfPositionRef.current.docId === targetDocId &&
+        pdfPositionRef.current.chapter + 1 === pageNumber
+      ) {
+        setOcrPages({ [pageNumber]: result });
+      }
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [pdf, doc?.id, doc?.url, chapter]);
+  useEffect(() => {
     if (search !== "document" || !epub || !epubReady || !query.trim()) {
       setEpubSearchHits([]);
+      setLoading(false);
       return;
     }
     let cancelled = false;
@@ -513,7 +566,7 @@ export default function App() {
     pageNumber: number,
     onProgress = setOcrProgress,
   ) {
-    const key = `${docIdForOcr}:page:${pageNumber}:ocr-por-eng-v1`;
+    const key = ocrCacheKey(docIdForOcr, pageNumber);
     const cached = await getOcr<OcrPage>(key);
     if (cached) return cached;
     const { recognizePdfPage } = await import("./ocr");
@@ -526,6 +579,7 @@ export default function App() {
     if (!doc?.url || !pdf || ocrBusy) return;
     const targetDocId = doc.id;
     const targetUrl = doc.url;
+    cancelOcr.current = false;
     setOcrBusy(true);
     setOcrProgress(0);
     try {
@@ -534,12 +588,22 @@ export default function App() {
       try {
         const pdfDocument = await task.promise;
         const result = await getOCRForPage(targetDocId, pdfDocument, pageNumber);
-        if (docId === targetDocId) setOcrPages((current) => ({ ...current, [pageNumber]: result }));
+        if (!cancelOcr.current && pdfPositionRef.current.docId === targetDocId) {
+          if (pdfPositionRef.current.chapter + 1 === pageNumber) {
+            setOcrPages({ [pageNumber]: result });
+          }
+          setPdfTextIndex((current) => {
+            if (current?.docId !== targetDocId) return current;
+            const pages = [...current.pages];
+            pages[pageNumber - 1] = result.text;
+            return { docId: targetDocId, pages };
+          });
+        }
       } finally {
         void task.destroy().catch(() => {});
       }
     } catch (error) {
-      notify(error instanceof Error ? error.message : "OCR could not read this page.");
+      if (!cancelOcr.current) notify(error instanceof Error ? error.message : "OCR could not read this page.");
     } finally {
       setOcrBusy(false);
       setOcrProgress(0);
@@ -562,7 +626,7 @@ export default function App() {
         const pages = [...(pdfTextIndex?.docId === targetDocId ? pdfTextIndex.pages : [])];
         const todo = scannedPages;
         for (let index = 0; index < todo.length; index++) {
-          if (cancelOcr.current || docId !== targetDocId) break;
+          if (cancelOcr.current || pdfPositionRef.current.docId !== targetDocId) break;
           const pageNumber = todo[index];
           const result = await getOCRForPage(
             targetDocId,
@@ -571,8 +635,10 @@ export default function App() {
             (progress) => setOcrProgress(Math.round(((index + progress / 100) / Math.max(1, todo.length)) * 100)),
           );
           pages[pageNumber - 1] = result.text;
-          setOcrPages((current) => docId === targetDocId ? ({ ...current, [pageNumber]: result }) : current);
-          if (docId === targetDocId) setPdfTextIndex({ docId: targetDocId, pages: [...pages] });
+          if (pageNumber === pdfPositionRef.current.chapter + 1) {
+            setOcrPages({ [pageNumber]: result });
+          }
+          if (pdfPositionRef.current.docId === targetDocId) setPdfTextIndex({ docId: targetDocId, pages: [...pages] });
           setOcrProgress(Math.round(((index + 1) / Math.max(1, todo.length)) * 100));
         }
       } finally {
@@ -584,6 +650,10 @@ export default function App() {
       setOcrBusy(false);
       setOcrProgress(0);
     }
+  }
+  function cancelOcrWork() {
+    cancelOcr.current = true;
+    void import("./ocr").then(({ stopOCR }) => stopOCR()).catch(() => {});
   }
   function addAnnotation(kind: Annotation["kind"], color = "yellow") {
     if (!doc) return;
@@ -789,10 +859,10 @@ export default function App() {
           return {
             id: crypto.randomUUID(),
             title: f.name.replace(/\.[^.]+$/, "").replace(/[_-]/g, " "),
-            author: "Local document",
+            author: "",
             format,
             progress: 0,
-            collection: "Books to Read",
+            collection: pref.language === "Português" ? "Livros para ler" : "Books to Read",
             cover: "paper",
             date: new Date().toISOString(),
             text,
@@ -888,7 +958,10 @@ export default function App() {
             detail: (at > 42 ? "…" : "") + p.text.slice(Math.max(0, at - 42), at + 100),
             meta: `${d.format === "PDF" ? "Page" : d.format === "EPUB" ? "Chapter" : "Section"} ${p.index + 1}`,
             action: () => {
-              if (d.format === "PDF" && ocrPages[p.index + 1]) set("pdfView", "Reflowable text");
+              const isOcrResult = d.format === "PDF" &&
+                pdfScannedPages?.docId === d.id &&
+                pdfScannedPages.pages.includes(p.index + 1);
+              if (isOcrResult) set("pdfView", "Reflowable text");
               openDoc(d.id, p.index, p.anchor);
             },
           });
@@ -915,7 +988,7 @@ export default function App() {
           title: a.title ?? "Saved passage",
           detail: `${a.note ?? ""} ${a.passage}`,
           meta: a.kind,
-          action: () => openDoc(a.doc, a.chapter, a.anchor),
+          action: () => openDoc(a.doc, a.chapter, a.cfi ?? a.anchor),
         });
   }
   const markQuery = (text: string) => {
@@ -975,6 +1048,7 @@ export default function App() {
   const primary = documents.find((d) => d.progress > 0) ?? documents[0];
   const dateLabel = (value?: string) => {
     if (!value || value === "Today") return pref.language === "Português" ? "Hoje" : "Today";
+    if (value === "Yesterday") return pref.language === "Português" ? "Ontem" : value;
     const date = new Date(value);
     return Number.isNaN(date.getTime())
       ? value
@@ -1001,6 +1075,7 @@ export default function App() {
     "--r-letter": `${pref.letter}px`,
     "--r-margin": `${pref.margin}px`,
     "--r-align": pref.alignment,
+    "--r-indent": pref.indent ? "1.5em" : "0",
     "--r-text": pref.customColors
       ? pref.customText
       : pref.theme === "dark"
@@ -1248,7 +1323,7 @@ export default function App() {
       <div className="annotation-meta">
         <span className={`swatch ink-${a.color}`} />
         <span>
-          {a.kind === "bookmark" ? "Bookmark" : a.kind === "note" ? "Note" : "Highlight"} · {a.date}
+          {a.kind === "bookmark" ? "Bookmark" : a.kind === "note" ? "Note" : "Highlight"} · {dateLabel(a.date)}
         </span>
         {a.note !== undefined && (
           <IconButton icon={NotebookPen} label="Edit note" onClick={() => setDraft(a)} />
@@ -1257,7 +1332,7 @@ export default function App() {
       {a.title && <h3 translate="no">{a.title}</h3>}
       <blockquote translate="no">{a.passage}</blockquote>
       {a.note && <FormattedNote text={a.note} />}
-      <button className="source-link" onClick={() => openDoc(a.doc, a.chapter, a.anchor)}>
+      <button className="source-link" onClick={() => openDoc(a.doc, a.chapter, a.cfi ?? a.anchor)}>
         {small
           ? `Chapter ${String(a.chapter + 1).padStart(2, "0")}`
           : (documents.find((d) => d.id === a.doc)?.title ?? "Document")}{" "}
@@ -1450,15 +1525,27 @@ export default function App() {
                       >
                         Highlights & notes
                       </button>
-                      <button
-                        onClick={() => {
-                          set("mode", paged ? "Continuous" : "Paginated");
-                          setPage(0);
-                          setMenu("");
-                        }}
-                      >
-                        {paged ? "Continuous scrolling" : "Paginated reading"}
-                      </button>
+                      {epub && (
+                        <button
+                          onClick={() => {
+                            set("mode", paged ? "Continuous" : "Paginated");
+                            setPage(0);
+                            setMenu("");
+                          }}
+                        >
+                          {paged ? "Continuous scrolling" : "Paginated reading"}
+                        </button>
+                      )}
+                      {pdf && (
+                        <button
+                          onClick={() => {
+                            set("pdfView", pref.pdfView === "Page layout" ? "Reflowable text" : "Page layout");
+                            setMenu("");
+                          }}
+                        >
+                          {pref.pdfView === "Page layout" ? "Read as reflowable text" : "Show original PDF page"}
+                        </button>
+                      )}
                       <button
                         disabled={!prev.current}
                         onClick={() => {
@@ -1497,6 +1584,8 @@ export default function App() {
                         mode={pref.mode === "Paginated" ? "Paginated" : "Continuous"}
                         readingStyle={readerStyle}
                         language={pref.language}
+                        showImages={pref.images}
+                        showFootnotes={pref.footnotes}
                         theme={pref.theme}
                         annotations={activeAnnotations}
                         onController={onEpubController}
@@ -1626,13 +1715,13 @@ export default function App() {
                                     if (!epub) jump(item.index);
                                     else {
                                       if (item.index >= 0) setChapter(item.index);
-                                      setEpubTargetCfi(item.href);
-                                      epubControls.current?.goTo(item.href);
+                                      if (epubTargetCfi === item.href) epubControls.current?.goTo(item.href);
+                                      else setEpubTargetCfi(item.href);
                                     }
                                   }}
                                 >
                                   <span className="toc-num">{String(i + 1).padStart(2, "0")}</span>
-                                  <span>{item.label}</span>
+                                  <span translate="no">{item.label}</span>
                                 </button>
                                 {item.index >= 0 && item.index < chapter
                                   ? <Check size={14} className="toc-check" aria-label="Read" />
@@ -1783,9 +1872,9 @@ export default function App() {
                       </>
                     )}
                     <h3>Reading preferences</h3>
-                    {!pdf && (
+                    {epub && (
                       <>
-                        {choice("Navigation", "mode", ["Continuous", "Paginated"])}
+                        {choice("Default navigation", "mode", ["Continuous", "Paginated"])}
                         {choice("Alignment", "alignment", ["left", "justify"])}
                         {toggle("Indent first lines", "indent")}
                         {toggle("Show images", "images")}
@@ -1970,7 +2059,7 @@ export default function App() {
                             >
                               <Folder size={19} />
                               <span>
-                                <strong>{c}</strong>
+                                <strong translate="no">{c}</strong>
                                 <small>
                                   {documents.filter((d) => d.collection === c).length} documents
                                 </small>
@@ -2000,7 +2089,7 @@ export default function App() {
                   <>
                     <div className="page-header">
                       <span className="eyebrow">YOUR READING ROOM</span>
-                      <h1>{screen === "Library" ? "Your Library" : collection || "Collections"}</h1>
+                      <h1>{screen === "Library" ? "Your Library" : collection ? <span translate="no">{collection}</span> : "Collections"}</h1>
                       <p>
                         {screen === "Library"
                           ? "A quiet place for everything you want to read."
@@ -2022,7 +2111,7 @@ export default function App() {
                           >
                             <Folder size={20} />
                             <span>
-                              <strong>{c}</strong>
+                              <strong translate="no">{c}</strong>
                               <small>
                                 {documents.filter((d) => d.collection === c).length} documents
                               </small>
@@ -2192,7 +2281,7 @@ export default function App() {
                                   {d.title}
                                 </option>
                               ))
-                            : allCollections.map((c) => <option key={c} value={c}>{c}</option>)}
+                            : allCollections.map((c) => <option key={c} value={c} translate="no">{c}</option>)}
                         </select>
                       )}
                     </div>
@@ -2465,10 +2554,7 @@ export default function App() {
                   <button
                     className="source-link"
                     type="button"
-                    onClick={() => {
-                      cancelOcr.current = true;
-                      void import("./ocr").then(({ stopOCR }) => stopOCR()).catch(() => {});
-                    }}
+                    onClick={cancelOcrWork}
                   >
                     Cancel OCR
                   </button>
@@ -2575,7 +2661,7 @@ export default function App() {
               notify("Note saved");
             }}
           >
-            <blockquote>{draft.passage}</blockquote>
+            <blockquote translate="no">{draft.passage}</blockquote>
             <small className="muted">
               {documents.find((d) => d.id === draft.doc)?.title} · Chapter {draft.chapter + 1}
             </small>
@@ -2630,7 +2716,7 @@ export default function App() {
                 onChange={(e) => setDraft({ ...draft, collection: e.target.value })}
               >
                 {allCollections.map((c) => (
-                  <option key={c} value={c}>{c}</option>
+                  <option key={c} value={c} translate="no">{c}</option>
                 ))}
               </select>
             </label>
@@ -2661,10 +2747,10 @@ export default function App() {
                     <h3 translate="no">{d.title}</h3>
                     <p translate="no">{d.author}</p>
                     <p>
-                      {d.format} · {d.collection}
+                      {d.format} · <span translate="no">{d.collection}</span>
                     </p>
                     <p>
-                      {d.progress}% complete · {d.date}
+                      {d.progress}% complete · {dateLabel(d.lastReadAt ?? d.date)}
                     </p>
                   </div>
                 </div>
@@ -2690,12 +2776,12 @@ export default function App() {
                       onChange={(e) => setDialogValue(e.target.value)}
                     >
                       {allCollections.map((c) => (
-                        <option key={c} value={c}>{c}</option>
+                        <option key={c} value={c} translate="no">{c}</option>
                       ))}
                     </select>
                   ) : (
                     <p className="modal-intro">
-                      Remove “{d.title}” and its annotations from this library? The source file on your computer will stay unchanged.
+                      Remove “<span translate="no">{d.title}</span>” and its annotations from this library? The source file on your computer will stay unchanged.
                     </p>
                   )}
                   <div className="dialog-actions">

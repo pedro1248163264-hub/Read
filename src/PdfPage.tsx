@@ -386,6 +386,9 @@ export default function PdfPage({
                       ? "Use OCR text"
                       : "Recognize this page with OCR"}
               </button>
+              <button className="source-link" type="button" onClick={onUseOriginal}>
+                View original PDF page
+              </button>
             </div>
             {reflowedText.map((paragraph, index) => (
               <p id={`pdf-reflow-${page}-${index}`} data-anchor translate="no" key={`${page}-${index}`}>
