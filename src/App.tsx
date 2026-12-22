@@ -88,6 +88,32 @@ const defaults = {
   startup: "Last document",
   language: "Português",
 };
+const readingPresets = [
+  {
+    id: "compact",
+    label: "Compact",
+    description: "More text per page",
+    values: { size: 16, line: 1.5, spacing: 0.8, width: 820, letter: 0 },
+  },
+  {
+    id: "balanced",
+    label: "Balanced",
+    description: "Balanced for long reading",
+    values: { size: 18, line: 1.78, spacing: 1.45, width: 680, letter: 0 },
+  },
+  {
+    id: "spacious",
+    label: "Spacious",
+    description: "More room between lines and paragraphs",
+    values: { size: 18, line: 2, spacing: 1.8, width: 650, letter: 0.2 },
+  },
+  {
+    id: "large-print",
+    label: "Large print",
+    description: "Larger letters, shorter lines",
+    values: { size: 24, line: 1.7, spacing: 1.5, width: 600, letter: 0.1 },
+  },
+] as const;
 type Prefs = typeof defaults;
 type Sel = { text: string; anchor: string; offset?: number; cfi?: string; x: number; y: number };
 type Position = { chapter: number; page: number; scroll: number; cfi?: string; progress?: number };
@@ -1250,9 +1276,47 @@ export default function App() {
       />
     </div>
   );
+  const activePresetId = readingPresets.find(({ values }) =>
+    Math.abs(pref.size - values.size) < 0.01 &&
+    Math.abs(pref.line - values.line) < 0.01 &&
+    Math.abs(pref.spacing - values.spacing) < 0.01 &&
+    pref.width === values.width &&
+    Math.abs(pref.letter - values.letter) < 0.01,
+  )?.id;
+  const presetPicker = (
+    <div className="reading-preset-picker">
+      <h4>Reading presets</h4>
+      <div className="reading-preset-grid">
+        {readingPresets.map((preset) => (
+          <button
+            key={preset.id}
+            className="reading-preset"
+            type="button"
+            aria-pressed={activePresetId === preset.id}
+            onClick={() => setPref((current) => ({ ...current, ...preset.values }))}
+          >
+            <span
+              className="reading-preset-sample"
+              style={{
+                fontSize: `${preset.values.size}px`,
+                lineHeight: preset.values.line,
+                letterSpacing: `${preset.values.letter}px`,
+              }}
+              aria-hidden="true"
+            >
+              Aa
+            </span>
+            <strong>{preset.label}</strong>
+            <small>{preset.description}</small>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
   const readPrefs = (
     <>
       <h3>Type and spacing</h3>
+      {presetPicker}
       {choice("Reading font", "font", fontOptions)}
       {progressControl}
       {slider("Line height", "line", 1.2, 2.3, 0.05)}
@@ -1850,6 +1914,7 @@ export default function App() {
                           </>
                         ) : (
                           <>
+                            {presetPicker}
                             <h3>Page layout</h3>
                             {choice("Page fit", "fit", [
                               "Fit width",
@@ -2406,10 +2471,13 @@ export default function App() {
                       <section>
                         <h2>Reading</h2>
                         {themes}
+                        {presetPicker}
                         {choice("Default font", "font", fontOptions)}
                         {slider("Font size", "size", 13, 30, 1, " px")}
                         {slider("Reading width", "width", 420, 920, 10, " px")}
                         {slider("Line height", "line", 1.2, 2.3, 0.05)}
+                        {slider("Paragraph spacing", "spacing", 0.5, 2, 0.1, " em")}
+                        {slider("Letter spacing", "letter", 0, 2, 0.1, " px")}
                         {choice("Navigation", "mode", ["Continuous", "Paginated"])}
                       </section>
                       <section>

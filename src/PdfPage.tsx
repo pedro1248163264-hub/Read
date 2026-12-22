@@ -8,6 +8,8 @@ import { getDocument, TextLayer } from "./pdf-engine";
 import { TranslateTree } from "./i18n";
 
 const highlightColors = ["ink-yellow", "ink-green", "ink-pink", "ink-blue", "ink-lavender"];
+const maxCanvasPixels = 16_777_216;
+const maxCanvasDimension = 8192;
 
 function reflowParagraphs(items: unknown[]) {
   type TextItem = {
@@ -193,18 +195,33 @@ export default function PdfPage({
     if (!host.current?.parentElement) return;
     const element = host.current.parentElement;
     let timer = 0;
-    const observer = new ResizeObserver(() => {
+    let frame = 0;
+    const measure = () => {
+      if (element.isConnected) setSize({ width: element.clientWidth, height: element.clientHeight });
+    };
+    const scheduleMeasure = () => {
       window.clearTimeout(timer);
-      timer = window.setTimeout(
-        () => setSize({ width: element.clientWidth, height: element.clientHeight }),
-        90,
-      );
+      timer = window.setTimeout(measure, 90);
+    };
+    const measureAfterFullscreen = () => {
+      window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(() => {
+        frame = window.requestAnimationFrame(measure);
+      });
+    };
+    const observer = new ResizeObserver(() => {
+      scheduleMeasure();
     });
     observer.observe(element);
-    setSize({ width: element.clientWidth, height: element.clientHeight });
+    window.addEventListener("resize", scheduleMeasure);
+    document.addEventListener("fullscreenchange", measureAfterFullscreen);
+    measure();
     return () => {
       observer.disconnect();
       window.clearTimeout(timer);
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener("resize", scheduleMeasure);
+      document.removeEventListener("fullscreenchange", measureAfterFullscreen);
     };
   }, []);
 
@@ -249,7 +266,12 @@ export default function PdfPage({
                 ? widthScale * Math.max(1.25, zoom / 100)
                 : widthScale;
         const viewport = pdfPage.getViewport({ scale });
-        const outputScale = window.devicePixelRatio || 1;
+        const outputScale = Math.min(
+          window.devicePixelRatio || 1,
+          Math.sqrt(maxCanvasPixels / (viewport.width * viewport.height)),
+          maxCanvasDimension / viewport.width,
+          maxCanvasDimension / viewport.height,
+        );
         const target = canvas.current;
         const layer = textLayer.current;
         target.width = Math.floor(viewport.width * outputScale);
