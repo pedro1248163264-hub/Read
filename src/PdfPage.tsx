@@ -364,6 +364,7 @@ export default function PdfPage({
         articleRef.current = node;
       }}
       className={`pdf-site-page pdf-theme-${theme} ${customColors ? "pdf-custom-colors" : ""}`}
+      style={readingStyle}
       onMouseUp={onSelect}
       onWheel={(event) => {
         const delta = Math.abs(event.deltaY) > Math.abs(event.deltaX) ? event.deltaY : event.deltaX;

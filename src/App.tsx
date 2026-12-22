@@ -81,6 +81,7 @@ const defaults = {
   customColors: false,
   customBackground: "#fbfaf6",
   customText: "#282824",
+  pageShadow: true,
   pdfView: "Page layout",
   zoom: 100,
   fit: "Fit width",
@@ -112,6 +113,48 @@ const readingPresets = [
     label: "Large print",
     description: "Larger letters, shorter lines",
     values: { size: 24, line: 1.7, spacing: 1.5, width: 600, letter: 0.1 },
+  },
+] as const;
+const pageColorPresets = [
+  {
+    id: "paper",
+    label: "Soft paper",
+    description: "Quiet, neutral page",
+    background: "#f6f3eb",
+    text: "#292821",
+    shadow: true,
+  },
+  {
+    id: "ivory",
+    label: "Warm ivory",
+    description: "Gentle cream tone",
+    background: "#f1e5cf",
+    text: "#35291f",
+    shadow: true,
+  },
+  {
+    id: "peach",
+    label: "Soft peach",
+    description: "Warm peach tone",
+    background: "#f6e3d8",
+    text: "#39251f",
+    shadow: true,
+  },
+  {
+    id: "mist",
+    label: "Cool mist",
+    description: "Cool neutral page",
+    background: "#e9ecef",
+    text: "#292e33",
+    shadow: true,
+  },
+  {
+    id: "graphite",
+    label: "Graphite",
+    description: "Dark page, soft text",
+    background: "#252724",
+    text: "#e8e5dc",
+    shadow: false,
   },
 ] as const;
 type Prefs = typeof defaults;
@@ -1092,6 +1135,24 @@ export default function App() {
     const delta = Math.round((today.getTime() - day.getTime()) / 86400000);
     return delta <= 0 ? "Today" : delta === 1 ? "Yesterday" : "Earlier";
   };
+  const customBackground = /^#[\da-f]{6}$/i.test(pref.customBackground)
+    ? pref.customBackground
+    : defaults.customBackground;
+  const customText = /^#[\da-f]{6}$/i.test(pref.customText) ? pref.customText : defaults.customText;
+  const readerText = pref.customColors
+    ? customText
+    : pref.theme === "dark"
+      ? "#e5e2d9"
+      : pref.theme === "sepia"
+        ? "#43382c"
+        : "#282824";
+  const readerBackground = pref.customColors
+    ? customBackground
+    : pref.theme === "dark"
+      ? "#191a19"
+      : pref.theme === "sepia"
+        ? "#ebe0ca"
+        : "#f5f3ee";
   const readerStyle = {
     "--r-font": fonts[pref.font],
     "--r-size": `${pref.size}px`,
@@ -1102,20 +1163,16 @@ export default function App() {
     "--r-margin": `${pref.margin}px`,
     "--r-align": pref.alignment,
     "--r-indent": pref.indent ? "1.5em" : "0",
-    "--r-text": pref.customColors
-      ? pref.customText
-      : pref.theme === "dark"
-        ? "#e5e2d9"
-        : pref.theme === "sepia"
-          ? "#43382c"
-          : "#282824",
-    "--r-background": pref.customColors
-      ? pref.customBackground
-      : pref.theme === "dark"
-        ? "#191a19"
-        : pref.theme === "sepia"
-          ? "#ebe0ca"
-          : "#f5f3ee",
+    "--r-text": readerText,
+    "--r-background": readerBackground,
+    "--r-muted": `color-mix(in srgb, ${readerText} 84%, ${readerBackground})`,
+    "--r-accent-text": readerText,
+    "--r-accent": readerText,
+    "--r-accent-bg": `color-mix(in srgb, ${readerText} 8%, ${readerBackground})`,
+    "--r-warm": readerText,
+    "--r-page-shadow": pref.pageShadow
+      ? "0 12px 32px color-mix(in srgb, var(--r-text) 14%, transparent)"
+      : "none",
     "--pdf-zoom":
       pref.fit === "Fit page"
         ? 0.85
@@ -1123,19 +1180,6 @@ export default function App() {
           ? Math.max(1.2, pref.zoom / 100)
           : pref.zoom / 100,
   } as CSSProperties;
-  const customBackground = /^#[\da-f]{6}$/i.test(pref.customBackground)
-    ? pref.customBackground
-    : defaults.customBackground;
-  const customText = /^#[\da-f]{6}$/i.test(pref.customText) ? pref.customText : defaults.customText;
-  const appStyle = pref.customColors
-    ? ({
-        "--bg": customBackground,
-        "--side": customBackground,
-        "--paper": customBackground,
-        "--panel": customBackground,
-        "--text": customText,
-      } as CSSProperties)
-    : undefined;
   const pdfColorMatrix = (() => {
     const channel = (hex: string, index: number) =>
       Number.parseInt(hex.slice(1 + index * 2, 3 + index * 2), 16) / 255;
@@ -1223,7 +1267,8 @@ export default function App() {
       | "dim"
       | "large"
       | "contrast"
-      | "reduced",
+      | "reduced"
+      | "pageShadow",
   ) => (
     <label className="toggle">
       <span>{label}</span>
@@ -1259,6 +1304,52 @@ export default function App() {
           <span>{t[0].toUpperCase() + t.slice(1)}</span>
         </button>
       ))}
+    </div>
+  );
+  const activePageColorPresetId = pageColorPresets.find(
+    (preset) =>
+      pref.customColors &&
+      pref.customBackground.toLowerCase() === preset.background &&
+      pref.customText.toLowerCase() === preset.text &&
+      pref.pageShadow === preset.shadow,
+  )?.id;
+  const pageColorPicker = (
+    <div className="reading-color-picker">
+      <h4>Page color presets</h4>
+      <div className="reading-color-grid">
+        {pageColorPresets.map((preset) => (
+          <button
+            key={preset.id}
+            className={`reading-color-preset ${activePageColorPresetId === preset.id ? "selected" : ""}`}
+            type="button"
+            aria-pressed={activePageColorPresetId === preset.id}
+            onClick={() =>
+              setPref((current) => ({
+                ...current,
+                customColors: true,
+                customBackground: preset.background,
+                customText: preset.text,
+                pageShadow: preset.shadow,
+              }))
+            }
+          >
+            <span
+              className="reading-color-sample"
+              style={{
+                background: preset.background,
+                color: preset.text,
+                boxShadow: preset.shadow ? `0 4px 10px color-mix(in srgb, ${preset.text} 18%, transparent)` : "none",
+              }}
+              aria-hidden="true"
+            >
+              Aa
+            </span>
+            <strong>{preset.label}</strong>
+            <small>{preset.description}</small>
+          </button>
+        ))}
+      </div>
+      {toggle("Soft page shadow", "pageShadow")}
     </div>
   );
   const progressControl = (
@@ -1410,7 +1501,6 @@ export default function App() {
     <TranslateTree language={pref.language}>
       <div
         className={`app theme-${pref.theme} ${rail ? "rail-small" : ""} ${immersive ? "immersive" : ""} ${pref.large ? "larger" : ""} ${pref.contrast ? "contrast" : ""} ${pref.reduced ? "reduced" : ""} ${pref.dim && readerVisible ? "dim" : ""}`}
-        style={appStyle}
       >
       {pref.customColors && (
         <svg aria-hidden="true" className="color-filter-defs">
@@ -1851,6 +1941,7 @@ export default function App() {
                   <div className="appearance-content">
                     <h3>Appearance</h3>
                     {themes}
+                    {pageColorPicker}
                     <h3>Custom colors</h3>
                     <div className="custom-color-controls">
                       <label className="custom-color-row">
@@ -1899,7 +1990,7 @@ export default function App() {
                     </div>
                     <p className="muted custom-color-note">
                       {pdf
-                        ? "For PDFs, colors are mapped by page brightness; photos and illustrations are recolored too."
+                        ? "For fixed PDFs, colors are approximated by page brightness; photos and illustrations may also be tinted."
                         : "Choose any background and text color. The presets above remain available."}
                     </p>
                     {pdf ? (
@@ -2473,6 +2564,7 @@ export default function App() {
                       <section>
                         <h2>Reading</h2>
                         {themes}
+                        {pageColorPicker}
                         {presetPicker}
                         {choice("Default font", "font", fontOptions)}
                         {slider("Font size", "size", 13, 30, 1, " px")}
