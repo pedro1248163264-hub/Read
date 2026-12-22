@@ -1,14 +1,12 @@
 import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ChangeEvent, ReactNode } from "react";
 import {
-  ArrowDownToLine,
   ArrowLeft,
   ArrowRight,
   ArrowUpRight,
   BookOpen,
   Bookmark,
   Check,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock3,
@@ -34,21 +32,15 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import {
-  chapterSubtitle,
-  chapters,
-  chapterSummaries,
-  collections,
-  excerpts,
-  fontOptions,
-  moneyParagraphs,
-  pullQuote,
-  timeLabel,
-} from "./content";
+import { fontOptions } from "./content";
 import type { Annotation, Doc } from "./content";
-import { saved, save, putFile, removeFile } from "./store";
+import { saved, save, putFile, removeFile, removeOcrForDocument, putOcr, getOcr } from "./store";
 import { Brand, Cover, Empty, FormattedNote, IconButton, Modal, Progress } from "./ui";
+import { TranslateTree } from "./i18n";
 const PdfPage = lazy(() => import("./PdfPage"));
+const EpubReader = lazy(() => import("./EpubReader"));
+import type { EpubController, EpubSearchHit, EpubSelection, EpubSpineItem, EpubTocItem } from "./EpubReader";
+import type { OcrPage } from "./ocr";
 
 const nav = [
   ["Home", House],
@@ -60,16 +52,14 @@ const nav = [
 ] as const;
 const colors = ["yellow", "green", "pink", "blue", "lavender"];
 const fonts: Record<string, string> = {
-  Literata: "Literata, Georgia, serif",
-  "Source Serif 4": '"Source Serif 4", Georgia, serif',
   Georgia: "Georgia, serif",
-  Inter: "Inter, sans-serif",
-  "Atkinson Hyperlegible": '"Atkinson Hyperlegible", sans-serif',
-  OpenDyslexic: 'OpenDyslexic, "Atkinson Hyperlegible", sans-serif',
+  "System Serif": "ui-serif, Georgia, serif",
+  "System Sans": "system-ui, sans-serif",
+  OpenDyslexic: 'OpenDyslexic, system-ui, sans-serif',
 };
 const defaults = {
   theme: "light",
-  font: "Literata",
+  font: "Georgia",
   size: 18,
   line: 1.78,
   spacing: 1.45,
@@ -82,7 +72,7 @@ const defaults = {
   footnotes: true,
   progress: true,
   auto: false,
-  mode: "Continuous",
+  mode: "Paginated",
   focus: "None",
   dim: false,
   large: false,
@@ -96,17 +86,14 @@ const defaults = {
   fit: "Fit width",
   view: "Grid",
   startup: "Last document",
-  language: "English",
-  folder: "",
-  monitor: false,
-  metadata: true,
-  backup: false,
+  language: "Português",
 };
 type Prefs = typeof defaults;
-type Sel = { text: string; anchor: string; offset?: number; x: number; y: number };
-type Position = { chapter: number; page: number; scroll: number };
+type Sel = { text: string; anchor: string; offset?: number; cfi?: string; x: number; y: number };
+type Position = { chapter: number; page: number; scroll: number; cfi?: string; progress?: number };
+type EpubSection = { label: string; href: string };
 
-class PdfLoadBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+class PdfLoadBoundary extends Component<{ children: ReactNode; language: string }, { failed: boolean }> {
   state = { failed: false };
 
   static getDerivedStateFromError() {
@@ -116,9 +103,11 @@ class PdfLoadBoundary extends Component<{ children: ReactNode }, { failed: boole
   render() {
     if (this.state.failed) {
       return (
-        <div className="pdf-error" role="alert">
-          The PDF reader could not be loaded. Return to the library and try opening the document again.
-        </div>
+        <TranslateTree language={this.props.language}>
+          <div className="pdf-error" role="alert">
+            The reader could not be loaded. Return to the library and try opening the document again.
+          </div>
+        </TranslateTree>
       );
     }
     return this.props.children;
@@ -142,14 +131,24 @@ export default function App() {
   });
   const [docId, setDocId] = useState<string>(saved.docId ?? "");
   const [chapter, setChapter] = useState<number>(saved.chapter ?? 0);
+  const pdfPositionRef = useRef({ docId, chapter });
+  pdfPositionRef.current = { docId, chapter };
   const [page, setPage] = useState<number>(saved.page ?? 0);
   const [positions, setPositions] = useState<Record<string, Position>>(saved.positions ?? {});
-  const [pref, setPref] = useState<Prefs>({ ...defaults, ...saved.pref });
+  const [pref, setPref] = useState<Prefs>(() => ({
+    ...defaults,
+    ...saved.pref,
+    font: ["Georgia", "System Serif", "System Sans", "OpenDyslexic"].includes(saved.pref?.font)
+      ? saved.pref.font
+      : defaults.font,
+    language: ["English", "Português"].includes(saved.pref?.language)
+      ? saved.pref.language
+      : defaults.language,
+  }));
   const [rail, setRail] = useState(false);
   const [guide, setGuide] = useState<"contents" | "annotations" | null>("contents");
   const [guideTab, setGuideTab] = useState("All");
   const [chapterQuery, setChapterQuery] = useState("");
-  const [expanded, setExpanded] = useState(true);
   const [appearance, setAppearance] = useState(false);
   const [immersive, setImmersive] = useState(false);
   const [awake, setAwake] = useState(false);
@@ -177,32 +176,51 @@ export default function App() {
   const [toast, setToast] = useState("");
   const [pdfPageCount, setPdfPageCount] = useState(1);
   const [pdfTextIndex, setPdfTextIndex] = useState<{ docId: string; pages: string[] } | null>(null);
+  const [pdfScannedPages, setPdfScannedPages] = useState<{ docId: string; pages: number[] } | null>(null);
   const [indexingPdf, setIndexingPdf] = useState(false);
+  const [ocrPages, setOcrPages] = useState<Record<number, OcrPage>>({});
+  const [ocrBusy, setOcrBusy] = useState(false);
+  const [ocrProgress, setOcrProgress] = useState(0);
+  const [epubToc, setEpubToc] = useState<EpubTocItem[]>([]);
+  const [epubSpine, setEpubSpine] = useState<EpubSection[]>([]);
+  const [epubTargetCfi, setEpubTargetCfi] = useState("");
+  const [epubSearchHits, setEpubSearchHits] = useState<EpubSearchHit[]>([]);
+  const [epubReady, setEpubReady] = useState(false);
   const reader = useRef<HTMLDivElement>(null);
   const article = useRef<HTMLElement>(null);
+  const epubControls = useRef<EpubController | null>(null);
+  const epubLocation = useRef<{ cfi: string; progress: number; chapter: number } | null>(null);
+  const cancelOcr = useRef(false);
   const files = useRef<HTMLInputElement>(null);
   const folder = useRef<HTMLInputElement>(null);
-  const pending = useRef<{ anchor?: string; scroll?: number } | null>(
+  const pending = useRef<{ anchor?: string; cfi?: string; scroll?: number } | null>(
     { scroll: saved.scroll ?? 0 },
   );
-  const prev = useRef<{ doc: string; chapter: number; page: number; scroll: number } | null>(null);
+  const prev = useRef<{ doc: string; chapter: number; page: number; scroll: number; cfi?: string; progress?: number } | null>(null);
   const idle = useRef<number>(0);
   const feedback = useRef<number>(0);
   const doc = documents.find((d) => d.id === docId) ?? documents[0];
-  const mainBook = doc?.id === "money";
+  const allCollections = [...new Set(documents.map((item) => item.collection).filter(Boolean))];
   const pdf = doc?.format === "PDF";
+  const epub = doc?.format === "EPUB";
   const fixedPDF = !!doc && pdf && !!doc.url;
+  const fixedEPUB = !!doc && epub && !!doc.url;
+  const missingBookFile = !!doc && ["PDF", "EPUB"].includes(doc.format) && !doc.url;
   const chapterList = !doc
     ? []
-    : mainBook
-      ? chapters
-      : pdf
-        ? Array.from({ length: pdfPageCount }, (_, i) => `Page ${i + 1}`)
-        : ["Opening notes", "A closer look", "Afterword"];
+    : pdf
+      ? Array.from({ length: pdfPageCount }, (_, i) => `Page ${i + 1}`)
+      : epub
+        ? epubSpine.map((section) => section.label)
+        : [doc.title];
+  const tocEntries = epub && epubToc.length
+    ? epubToc.map((item) => ({
+        ...item,
+        index: epubSpine.findIndex((section) => section.href.split("#")[0] === item.href.split("#")[0]),
+      }))
+    : chapterList.map((label, index) => ({ label, href: "", depth: 0, index }));
   const currentChapter = chapterList[chapter] ?? chapterList[0] ?? "";
-  const paged = pref.mode === "Paginated" && !pdf;
-  const longChapter = mainBook && chapter === 3;
-  const numPages = longChapter && !pdf ? 3 : 1;
+  const paged = epub && pref.mode === "Paginated";
   const readerVisible = screen === "Reader" && !!doc;
   const showTools = (!immersive && !pref.auto) || awake;
   const activeAnnotations = useMemo(
@@ -214,11 +232,59 @@ export default function App() {
     [activeAnnotations, chapter],
   );
   const bookmarked = activeAnnotations.some((a) => a.chapter === chapter && a.kind === "bookmark");
+  const currentPdfOcr = ocrPages[chapter + 1];
   const set = <K extends keyof Prefs>(key: K, value: Prefs[K]) =>
     setPref((p) => ({ ...p, [key]: value }));
   const onPdfPageCount = useCallback((count: number) => {
     setPdfPageCount(count);
     setChapter((current) => Math.min(current, count - 1));
+    const current = pdfPositionRef.current;
+    setDocuments((items) => items.map((item) => item.id === current.docId && item.format === "PDF"
+      ? { ...item, progress: Math.round((Math.min(current.chapter, count - 1) + 1) / count * 100), lastReadAt: new Date().toISOString() }
+      : item));
+  }, []);
+  const onEpubToc = useCallback((items: EpubTocItem[]) => setEpubToc(items), []);
+  const onEpubSpine = useCallback(
+    (items: EpubSpineItem[]) => setEpubSpine(items),
+    [],
+  );
+  const onEpubController = useCallback((controller: EpubController | null) => {
+    epubControls.current = controller;
+  }, []);
+  const onEpubMetadata = useCallback((title: string, author: string) => {
+    if (!title && !author) return;
+    setDocuments((items) => items.map((item) => item.id === docId && item.format === "EPUB"
+      ? { ...item, title: title || item.title, author: author || item.author }
+      : item));
+  }, [docId]);
+  const onEpubReady = useCallback((ready: boolean) => setEpubReady(ready), []);
+  useEffect(() => {
+    const portuguese = pref.language === "Português";
+    document.documentElement.lang = portuguese ? "pt-BR" : "en";
+    document.title = portuguese ? "Margem — Seu espaço de leitura" : "Margem — Your reading room";
+    const description = document.querySelector<HTMLMetaElement>('meta[name="description"]');
+    if (description) description.content = portuguese
+      ? "Um espaço tranquilo para ler livros e documentos no computador."
+      : "A quiet, comfortable place to read books and documents on your computer.";
+  }, [pref.language]);
+  const onEpubProgress = useCallback((cfi: string, progress: number, section: number) => {
+    const next = { cfi, progress, chapter: section };
+    epubLocation.current = next;
+    setChapter(section);
+    setPositions((positions) => ({
+      ...positions,
+      [docId]: { chapter: section, page: 0, scroll: 0, cfi, progress },
+    }));
+    setDocuments((items) =>
+      items.map((item) =>
+        item.id === docId
+          ? { ...item, progress: Math.max(0, Math.min(100, progress)), lastReadAt: new Date().toISOString() }
+          : item,
+      ),
+    );
+  }, [docId]);
+  const onEpubSelection = useCallback((selection: EpubSelection | null) => {
+    setSel(selection ? { ...selection, anchor: "", cfi: selection.cfi } : null);
   }, []);
   const notify = (message: string) => {
     setToast(message);
@@ -228,8 +294,11 @@ export default function App() {
   const remember = () => {
     if (!readerVisible || !doc) return;
     const scroll = reader.current?.scrollTop ?? 0;
-    setPositions((p) => ({ ...p, [doc.id]: { chapter, page, scroll } }));
-    prev.current = { doc: doc.id, chapter, page, scroll };
+    const position = epubLocation.current?.cfi
+      ? { chapter, page, scroll, ...epubLocation.current }
+      : { chapter, page, scroll };
+    setPositions((p) => ({ ...p, [doc.id]: position }));
+    prev.current = { doc: doc.id, ...position };
   };
   function navigate(next: string) {
     remember();
@@ -252,7 +321,12 @@ export default function App() {
     remember();
     const currentPosition =
       readerVisible && doc?.id === id
-        ? { chapter, page, scroll: reader.current?.scrollTop ?? positions[id]?.scroll ?? 0 }
+        ? {
+            chapter,
+            page,
+            scroll: reader.current?.scrollTop ?? positions[id]?.scroll ?? 0,
+            ...(epubLocation.current?.cfi ? epubLocation.current : {}),
+          }
         : positions[id];
     const savedPos = restore ?? currentPosition;
     const nextChapter = target ?? savedPos?.chapter ?? 0;
@@ -264,7 +338,16 @@ export default function App() {
           : anchor === "p4"
             ? 2
             : 0;
-    pending.current = { anchor, scroll: target === undefined ? (savedPos?.scroll ?? 0) : 0 };
+    pending.current = { anchor, cfi: savedPos?.cfi, scroll: target === undefined ? (savedPos?.scroll ?? 0) : 0 };
+    if (documents.find((item) => item.id === id)?.format === "EPUB") {
+      setEpubTargetCfi(anchor ?? (target === undefined ? savedPos?.cfi ?? "" : ""));
+      epubLocation.current = savedPos?.cfi
+        ? { cfi: savedPos.cfi, progress: savedPos.progress ?? 0, chapter: savedPos.chapter }
+        : null;
+    } else {
+      setEpubTargetCfi("");
+      epubLocation.current = null;
+    }
     setDocId(id);
     if (documents.find((item) => item.id === id)?.format === "PDF") setPdfPageCount(1);
     setChapter(nextChapter);
@@ -278,7 +361,9 @@ export default function App() {
     setMenu("");
     setSel(null);
     setChapterQuery("");
-    setDocuments((ds) => ds.map((d) => (d.id === id ? { ...d, date: "Today" } : d)));
+    setDocuments((ds) =>
+      ds.map((d) => (d.id === id ? { ...d, date: new Date().toISOString(), lastReadAt: new Date().toISOString() } : d)),
+    );
     if (readerVisible && doc && id === doc.id && chapter === nextChapter && (!paged || page === nextPage))
       requestAnimationFrame(restorePosition);
   }
@@ -295,7 +380,10 @@ export default function App() {
   }, [screen, docId, chapter, page]);
   const persist = () => {
     const scroll = reader.current?.scrollTop ?? positions[docId]?.scroll ?? 0;
-    const all = docId ? { ...positions, [docId]: { chapter, page, scroll } } : positions;
+    const readingPosition = epubLocation.current?.cfi
+      ? { chapter, page, scroll, ...epubLocation.current }
+      : { chapter, page, scroll };
+    const all = docId ? { ...positions, [docId]: readingPosition } : positions;
     save({ documents, annotations, pref, positions: all, docId, chapter, page, scroll });
   };
   const persistRef = useRef(persist);
@@ -316,28 +404,33 @@ export default function App() {
   function jump(next: number, nextPage = 0, anchor?: string) {
     if (!doc || next < 0 || next >= chapterList.length) return;
     remember();
+    if (epub) {
+      const destination = anchor ?? epubSpine[next]?.href;
+      if (destination) setEpubTargetCfi(destination);
+      setChapter(next);
+      setPage(0);
+      setSel(null);
+      return;
+    }
     pending.current = { anchor, scroll: 0 };
     setChapter(next);
     setPage(nextPage);
     setSel(null);
     if (chapter === next && page === nextPage) requestAnimationFrame(restorePosition);
-    const value = mainBook
-      ? next === 3
-        ? 42 + nextPage * 2
-        : Math.min(100, Math.round(((next + 1) / chapterList.length) * 100))
-      : Math.round(((next + 1) / chapterList.length) * 100);
+    const value = Math.round(((next + 1) / chapterList.length) * 100);
     setDocuments((ds) =>
       ds.map((d) =>
-        d.id === doc.id ? { ...d, progress: Math.max(value, d.progress), date: "Today" } : d,
+        d.id === doc.id ? { ...d, progress: value, date: new Date().toISOString(), lastReadAt: new Date().toISOString() } : d,
       ),
     );
   }
   function turn(delta: number) {
-    if (paged && page + delta >= 0 && page + delta < numPages) jump(chapter, page + delta);
-    else {
-      const next = chapter + delta;
-      jump(next, paged && delta < 0 && mainBook && next === 3 ? 2 : 0);
+    if (epub) {
+      if (delta > 0) epubControls.current?.next();
+      else epubControls.current?.prev();
+      return;
     }
+    if (pdf) jump(chapter + delta);
   }
   function openSearch(scope: "global" | "document", value = "") {
     setQuery(value);
@@ -366,12 +459,18 @@ export default function App() {
       destroy = () => void task.destroy().catch(() => {});
       const source = await task.promise;
       const pages: string[] = [];
+      const scanned: number[] = [];
       for (let number = 1; number <= source.numPages; number++) {
         if (cancelled) return;
         const content = await (await source.getPage(number)).getTextContent();
-        pages.push(content.items.map((item) => ("str" in item ? item.str : "")).join(" "));
+        const pageText = content.items.map((item) => ("str" in item ? item.str : "")).join(" ").trim();
+        pages.push(pageText);
+        if (!pageText) scanned.push(number);
       }
-      if (!cancelled) setPdfTextIndex({ docId: doc.id, pages });
+      if (!cancelled) {
+        setPdfTextIndex({ docId: doc.id, pages });
+        setPdfScannedPages({ docId: doc.id, pages: scanned });
+      }
     };
     void indexPDF()
       .catch(() => {
@@ -386,6 +485,106 @@ export default function App() {
       setIndexingPdf(false);
     };
   }, [search, pdf, doc?.id, doc?.url, pdfTextIndex?.docId]);
+  useEffect(() => {
+    if (search !== "document" || !epub || !epubReady || !query.trim()) {
+      setEpubSearchHits([]);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    const timer = window.setTimeout(() => {
+      void epubControls.current?.search(query).then((results) => {
+        if (!cancelled) setEpubSearchHits(results);
+      }).catch(() => {
+        if (!cancelled) setEpubSearchHits([]);
+      }).finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    }, 180);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [search, epub, epubReady, query]);
+
+  async function getOCRForPage(
+    docIdForOcr: string,
+    pdfDocument: import("pdfjs-dist").PDFDocumentProxy,
+    pageNumber: number,
+    onProgress = setOcrProgress,
+  ) {
+    const key = `${docIdForOcr}:page:${pageNumber}:ocr-por-eng-v1`;
+    const cached = await getOcr<OcrPage>(key);
+    if (cached) return cached;
+    const { recognizePdfPage } = await import("./ocr");
+    const recognized = await recognizePdfPage(pdfDocument, pageNumber, onProgress);
+    await putOcr(key, recognized);
+    return recognized;
+  }
+
+  async function runOCRPage(pageNumber: number) {
+    if (!doc?.url || !pdf || ocrBusy) return;
+    const targetDocId = doc.id;
+    const targetUrl = doc.url;
+    setOcrBusy(true);
+    setOcrProgress(0);
+    try {
+      const { getDocument } = await import("./pdf-engine");
+      const task = getDocument(targetUrl);
+      try {
+        const pdfDocument = await task.promise;
+        const result = await getOCRForPage(targetDocId, pdfDocument, pageNumber);
+        if (docId === targetDocId) setOcrPages((current) => ({ ...current, [pageNumber]: result }));
+      } finally {
+        void task.destroy().catch(() => {});
+      }
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "OCR could not read this page.");
+    } finally {
+      setOcrBusy(false);
+      setOcrProgress(0);
+    }
+  }
+
+  async function runOCRSearch() {
+    if (!doc?.url || pdfScannedPages?.docId !== doc.id || ocrBusy) return;
+    const targetDocId = doc.id;
+    const targetUrl = doc.url;
+    const scannedPages = [...pdfScannedPages.pages];
+    cancelOcr.current = false;
+    setOcrBusy(true);
+    setOcrProgress(0);
+    try {
+      const { getDocument } = await import("./pdf-engine");
+      const task = getDocument(targetUrl);
+      try {
+        const pdfDocument = await task.promise;
+        const pages = [...(pdfTextIndex?.docId === targetDocId ? pdfTextIndex.pages : [])];
+        const todo = scannedPages;
+        for (let index = 0; index < todo.length; index++) {
+          if (cancelOcr.current || docId !== targetDocId) break;
+          const pageNumber = todo[index];
+          const result = await getOCRForPage(
+            targetDocId,
+            pdfDocument,
+            pageNumber,
+            (progress) => setOcrProgress(Math.round(((index + progress / 100) / Math.max(1, todo.length)) * 100)),
+          );
+          pages[pageNumber - 1] = result.text;
+          setOcrPages((current) => docId === targetDocId ? ({ ...current, [pageNumber]: result }) : current);
+          if (docId === targetDocId) setPdfTextIndex({ docId: targetDocId, pages: [...pages] });
+          setOcrProgress(Math.round(((index + 1) / Math.max(1, todo.length)) * 100));
+        }
+      } finally {
+        void task.destroy().catch(() => {});
+      }
+    } catch (error) {
+      if (!cancelOcr.current) notify(error instanceof Error ? error.message : "OCR could not index this PDF.");
+    } finally {
+      setOcrBusy(false);
+      setOcrProgress(0);
+    }
+  }
   function addAnnotation(kind: Annotation["kind"], color = "yellow") {
     if (!doc) return;
     const picked = sel;
@@ -396,9 +595,10 @@ export default function App() {
       passage: picked?.text ?? currentChapter,
       anchor: picked?.anchor,
       offset: picked?.offset,
+      cfi: picked?.cfi,
       kind,
       color,
-      date: "Today",
+      date: new Date().toISOString(),
     };
     if (kind === "note") setDraft({ ...item, title: "", note: "", collection: doc.collection });
     else {
@@ -423,7 +623,7 @@ export default function App() {
     window.clearTimeout(idle.current);
     idle.current = window.setTimeout(() => setAwake(false), 2200);
   }
-  function toggleImmersive() {
+  async function toggleImmersive() {
     const entering = !immersive;
     setImmersive(entering);
     setAwake(entering);
@@ -431,7 +631,23 @@ export default function App() {
     if (entering) idle.current = window.setTimeout(() => setAwake(false), 2200);
     setAppearance(false);
     setMenu("");
+    if (entering) {
+      try {
+        await document.documentElement.requestFullscreen();
+      } catch {
+        // The in-app immersive layout remains available when browser fullscreen is unavailable.
+      }
+    } else if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {});
+    }
   }
+  useEffect(() => {
+    const syncFullscreen = () => {
+      if (!document.fullscreenElement) setImmersive(false);
+    };
+    document.addEventListener("fullscreenchange", syncFullscreen);
+    return () => document.removeEventListener("fullscreenchange", syncFullscreen);
+  }, []);
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
@@ -537,17 +753,17 @@ export default function App() {
       });
       if (current && current.id !== focusId) setFocusId(current.id);
     }
-    if (!doc || paged || fixedPDF) return;
+    if (!doc || paged || fixedPDF || fixedEPUB) return;
     const max = el.scrollHeight - el.clientHeight;
-    if (max <= 0 || el.scrollTop < 30) return;
-    const value =
-      mainBook && chapter === 3
-        ? Math.min(47, 42 + Math.floor((el.scrollTop / max) * 5))
-        : Math.min(100, Math.floor(((chapter + el.scrollTop / max) / Math.max(1, chapterList.length)) * 100));
-    if (value > doc.progress)
-      setDocuments((ds) =>
-        ds.map((d) => (d.id === doc.id ? { ...d, progress: value, date: "Today" } : d)),
-      );
+    if (max <= 0) return;
+    const value = Math.max(0, Math.min(100, Math.floor((el.scrollTop / max) * 100)));
+    setDocuments((ds) =>
+      ds.map((d) =>
+        d.id === doc.id
+          ? { ...d, progress: value, date: new Date().toISOString(), lastReadAt: new Date().toISOString() }
+          : d,
+      ),
+    );
   }
   async function handleFiles(list: FileList | null) {
     if (!list?.length || importing) return;
@@ -578,24 +794,27 @@ export default function App() {
             progress: 0,
             collection: "Books to Read",
             cover: "paper",
-            minutes: Math.max(1, Math.ceil((text?.split(/\s+/).length ?? 2600) / 220)),
-            date: "Today",
+            date: new Date().toISOString(),
             text,
-            url: format === "PDF" ? URL.createObjectURL(f) : undefined,
+            url: ["PDF", "EPUB"].includes(format) ? URL.createObjectURL(f) : undefined,
+            missingFile: false,
           };
         }),
       );
+      let stored = true;
       try {
         await Promise.all(
           imported.map((d, i) => (d.url ? putFile(d.id, valid[i]) : null)),
         );
       } catch {
-        window.alert("Não há espaço para guardar o PDF: ele só ficará disponível até fechar o app.");
+        stored = false;
       }
       setDocuments((ds) => [...imported, ...ds]);
       setImportOpen(false);
       navigate("Library");
-      notify(`${imported.length} ${imported.length === 1 ? "document" : "documents"} imported`);
+      notify(stored
+        ? `${imported.length} ${imported.length === 1 ? "document" : "documents"} imported`
+        : "Some book files could not be saved. Reimport them after freeing browser storage.");
     } catch {
       notify("The files couldn’t be opened. Please try again.");
     } finally {
@@ -629,8 +848,8 @@ export default function App() {
       if (link) {
         URL.revokeObjectURL(link);
       }
-      if (item?.format === "PDF") {
-        void removeFile(id).catch(() => notify("Could not remove the stored file"));
+      if (item?.format === "PDF" || item?.format === "EPUB") {
+        void Promise.all([removeFile(id), removeOcrForDocument(id)]).catch(() => notify("Could not remove the stored file"));
       }
       setDocuments((ds) => ds.filter((d) => d.id !== id));
       setAnnotations((as) => as.filter((a) => a.doc !== id));
@@ -656,32 +875,27 @@ export default function App() {
           meta: d.format,
           action: () => openDoc(d.id),
         });
-      const passages =
-        d.format === "PDF" && pdfTextIndex?.docId === d.id
-          ? pdfTextIndex.pages.map((text, index) => ({ text, index, anchor: "p0" }))
-          : d.id === "money"
-          ? [
-              ...moneyParagraphs.map((text, i) => ({ text, index: 3, anchor: `p${i}` })),
-              ...chapters.map((name, i) => ({
-                text: `${name} · ${chapterSummaries[i]}`,
-                index: i,
-                anchor: "p0",
-              })),
-            ]
-          : [{ text: d.text ?? excerpts[d.id] ?? "", index: 0, anchor: "p0" }];
+      const passages = d.format === "PDF" && pdfTextIndex?.docId === d.id
+        ? pdfTextIndex.pages.map((text, index) => ({ text, index, anchor: "p0" }))
+        : d.format === "EPUB" && d.id === doc?.id
+          ? epubSearchHits.map((hit) => ({ text: hit.excerpt, index: hit.chapter, anchor: hit.cfi }))
+          : (d.text ?? "").split(/\n\s*\n/).filter(Boolean).map((text, index) => ({ text, index, anchor: `p${index}` }));
       for (const p of passages)
         if (p.text.toLowerCase().includes(resultQuery)) {
           const at = p.text.toLowerCase().indexOf(resultQuery);
           hits.push({
             title: d.title,
             detail: (at > 42 ? "…" : "") + p.text.slice(Math.max(0, at - 42), at + 100),
-            meta: `${d.format === "PDF" ? "Page" : "Chapter"} ${p.index + 1}`,
-            action: () => openDoc(d.id, p.index, p.anchor),
+            meta: `${d.format === "PDF" ? "Page" : d.format === "EPUB" ? "Chapter" : "Section"} ${p.index + 1}`,
+            action: () => {
+              if (d.format === "PDF" && ocrPages[p.index + 1]) set("pdfView", "Reflowable text");
+              openDoc(d.id, p.index, p.anchor);
+            },
           });
         }
     }
     if (search === "global")
-      for (const c of collections)
+      for (const c of allCollections)
         if (c.toLowerCase().includes(resultQuery))
           hits.push({
             title: c,
@@ -746,7 +960,7 @@ export default function App() {
             : sort === "Recently added"
               ? 0
               : sort === "Last modified" || sort === "Recently opened"
-                ? Number(b.date === "Today") - Number(a.date === "Today")
+                ? Date.parse(b.lastReadAt ?? b.date) - Date.parse(a.lastReadAt ?? a.date)
                 : 0,
     );
   const matchingNotes = annotations.filter(
@@ -759,6 +973,25 @@ export default function App() {
         (noteGroup === "By document" ? a.doc === noteFilter : a.collection === noteFilter)),
   );
   const primary = documents.find((d) => d.progress > 0) ?? documents[0];
+  const dateLabel = (value?: string) => {
+    if (!value || value === "Today") return pref.language === "Português" ? "Hoje" : "Today";
+    const date = new Date(value);
+    return Number.isNaN(date.getTime())
+      ? value
+      : date.toLocaleDateString(pref.language === "Português" ? "pt-BR" : "en-US", { dateStyle: "medium" });
+  };
+  const historyDate = (item: Doc) => {
+    if (item.date === "Today") return "Today";
+    if (item.date === "Yesterday") return "Yesterday";
+    const value = Date.parse(item.lastReadAt ?? item.date);
+    if (!Number.isFinite(value)) return "Earlier";
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const day = new Date(value);
+    day.setHours(0, 0, 0, 0);
+    const delta = Math.round((today.getTime() - day.getTime()) / 86400000);
+    return delta <= 0 ? "Today" : delta === 1 ? "Yesterday" : "Earlier";
+  };
   const readerStyle = {
     "--r-font": fonts[pref.font],
     "--r-size": `${pref.size}px`,
@@ -768,6 +1001,20 @@ export default function App() {
     "--r-letter": `${pref.letter}px`,
     "--r-margin": `${pref.margin}px`,
     "--r-align": pref.alignment,
+    "--r-text": pref.customColors
+      ? pref.customText
+      : pref.theme === "dark"
+        ? "#e5e2d9"
+        : pref.theme === "sepia"
+          ? "#43382c"
+          : "#282824",
+    "--r-background": pref.customColors
+      ? pref.customBackground
+      : pref.theme === "dark"
+        ? "#191a19"
+        : pref.theme === "sepia"
+          ? "#ebe0ca"
+          : "#f5f3ee",
     "--pdf-zoom":
       pref.fit === "Fit page"
         ? 0.85
@@ -826,8 +1073,9 @@ export default function App() {
       <p
         id={id}
         data-anchor
+        translate="no"
         key={id}
-        className={`${index === 0 && longChapter ? "dropcap" : ""} ${focusId === id ? "focus-target" : ""}`}
+        className={focusId === id ? "focus-target" : ""}
         onMouseEnter={() => setFocusId(id)}
       >
         {parts}
@@ -874,10 +1122,7 @@ export default function App() {
       | "dim"
       | "large"
       | "contrast"
-      | "reduced"
-      | "monitor"
-      | "metadata"
-      | "backup",
+      | "reduced",
   ) => (
     <label className="toggle">
       <span>{label}</span>
@@ -894,7 +1139,7 @@ export default function App() {
       <span>{label}</span>
       <select value={pref[key]} onChange={(e) => set(key, e.target.value)}>
         {options.map((v) => (
-          <option key={v}>{v}</option>
+          <option key={v} value={v}>{v}</option>
         ))}
       </select>
     </label>
@@ -964,8 +1209,8 @@ export default function App() {
           <div className={`cover-stage stage-${item.cover}`}>
             <Cover doc={item} />
           </div>
-          <span className="doc-title">{item.title}</span>
-          <span className="doc-author">{item.author}</span>
+          <span className="doc-title" translate="no">{item.title}</span>
+          <span className="doc-author" translate="no">{item.author}</span>
         </button>
         <div className="doc-meta">
           <span className="badge">{item.format}</span>
@@ -1009,8 +1254,8 @@ export default function App() {
           <IconButton icon={NotebookPen} label="Edit note" onClick={() => setDraft(a)} />
         )}
       </div>
-      {a.title && <h3>{a.title}</h3>}
-      <blockquote>{a.passage}</blockquote>
+      {a.title && <h3 translate="no">{a.title}</h3>}
+      <blockquote translate="no">{a.passage}</blockquote>
       {a.note && <FormattedNote text={a.note} />}
       <button className="source-link" onClick={() => openDoc(a.doc, a.chapter, a.anchor)}>
         {small
@@ -1021,10 +1266,11 @@ export default function App() {
     </article>
   );
   return (
-    <div
-      className={`app theme-${pref.theme} ${rail ? "rail-small" : ""} ${immersive ? "immersive" : ""} ${pref.large ? "larger" : ""} ${pref.contrast ? "contrast" : ""} ${pref.reduced ? "reduced" : ""} ${pref.dim && readerVisible ? "dim" : ""}`}
-      style={appStyle}
-    >
+    <TranslateTree language={pref.language}>
+      <div
+        className={`app theme-${pref.theme} ${rail ? "rail-small" : ""} ${immersive ? "immersive" : ""} ${pref.large ? "larger" : ""} ${pref.contrast ? "contrast" : ""} ${pref.reduced ? "reduced" : ""} ${pref.dim && readerVisible ? "dim" : ""}`}
+        style={appStyle}
+      >
       {pref.customColors && (
         <svg aria-hidden="true" className="color-filter-defs">
           <filter id="margem-custom-page-colors" colorInterpolationFilters="sRGB">
@@ -1083,7 +1329,7 @@ export default function App() {
               >
                 <Cover doc={primary} tiny />
                 <span>
-                  <strong>{primary.title}</strong>
+                  <strong translate="no">{primary.title}</strong>
                   <small>{primary.progress}% complete</small>
                 </span>
                 <ChevronRight size={14} />
@@ -1132,7 +1378,7 @@ export default function App() {
                   onClick={() => navigate("Library")}
                 />
                 <span className="tool-divider" />
-                <span className="tool-title">{doc.title}</span>
+                <span className="tool-title" translate="no">{doc.title}</span>
                 <span className="badge">{doc.format}</span>
               </div>
               <span className="toolbar-chapter">{currentChapter}</span>
@@ -1240,8 +1486,31 @@ export default function App() {
                   if (pref.focus === "Reading ruler") setRuler(e.clientY);
                 }}
               >
-                {fixedPDF ? (
-                  <PdfLoadBoundary key={doc.id}>
+                {fixedEPUB ? (
+                  <PdfLoadBoundary key={doc.id} language={pref.language}>
+                    <Suspense fallback={<div className="pdf-loading" role="status">Opening EPUB…</div>}>
+                      <EpubReader
+                        key={doc.id}
+                        url={doc.url!}
+                        initialCfi={positions[doc.id]?.cfi}
+                        targetCfi={epubTargetCfi}
+                        mode={pref.mode === "Paginated" ? "Paginated" : "Continuous"}
+                        readingStyle={readerStyle}
+                        language={pref.language}
+                        theme={pref.theme}
+                        annotations={activeAnnotations}
+                        onController={onEpubController}
+                        onToc={onEpubToc}
+                        onSpine={onEpubSpine}
+                        onProgress={onEpubProgress}
+                        onSelection={onEpubSelection}
+                        onMetadata={onEpubMetadata}
+                        onReady={onEpubReady}
+                      />
+                    </Suspense>
+                  </PdfLoadBoundary>
+                ) : fixedPDF ? (
+                  <PdfLoadBoundary key={doc.id} language={pref.language}>
                     <Suspense fallback={<div className="pdf-loading" role="status">Opening PDF…</div>}>
                       <PdfPage
                         key={`${doc.id}-${chapter}`}
@@ -1260,19 +1529,22 @@ export default function App() {
                         customColors={pref.customColors}
                         viewMode={pref.pdfView}
                         readingStyle={readerStyle}
+                        language={pref.language}
+                        ocrText={currentPdfOcr}
+                        onRequestOCR={() => void runOCRPage(chapter + 1)}
+                        onUseOriginal={() => set("pdfView", "Page layout")}
+                        ocrBusy={ocrBusy}
+                        ocrProgress={ocrProgress}
                       />
                     </Suspense>
                   </PdfLoadBoundary>
-                ) : pdf ? (
+                ) : missingBookFile ? (
                   <div className="pdf-missing">
                     <FileText size={30} strokeWidth={1.2} />
-                    <h2>PDF file unavailable</h2>
-                    <p>
-                      The file is no longer stored in this browser. Import it again to continue
-                      reading.
-                    </p>
+                    <h2>{pdf ? "PDF file unavailable" : "EPUB file unavailable"}</h2>
+                    <p>The original file is no longer stored in this browser. Import it again to continue reading.</p>
                     <button className="button primary" onClick={() => setImportOpen(true)}>
-                      <Upload size={16} /> Import PDF again
+                      <Upload size={16} /> Import file again
                     </button>
                   </div>
                 ) : (
@@ -1282,166 +1554,16 @@ export default function App() {
                     onKeyUp={(e) => {
                       if (e.shiftKey) onSelect();
                     }}
-                    className={`reading-article ${pref.indent ? "indent" : ""} ${pdf ? `pdf-sheet ${pref.fit === "Crop margins" ? "pdf-crop" : ""}` : ""}`}
+                    className={`reading-article ${pref.indent ? "indent" : ""}`}
                     style={readerStyle}
                   >
-                    {(!paged || page === 0) && (
-                      <div className="chapter-head">
-                        <div className="eyebrow chapter-kicker">
-                          <span />
-                          {pdf ? "PAGE" : "CHAPTER"} {String(chapter + 1).padStart(2, "0")}
-                          <span />
-                        </div>
-                        <h1>{currentChapter}</h1>
-                        <p className="chapter-subtitle">
-                          {longChapter
-                            ? chapterSubtitle
-                            : mainBook
-                              ? "From the Margem reading companion"
-                              : doc.title}
-                        </p>
-                        <div className="chapter-ornament">
-                          <i />
-                          <span>✦</span>
-                          <i />
-                        </div>
-                      </div>
-                    )}
-                    {longChapter ? (
-                      <>
-                        {(!paged || page === 0) && (
-                          <>
-                            {para(moneyParagraphs[0], 0)}
-                            {para(moneyParagraphs[1], 1)}
-                            <blockquote className="reading-quote" id="quote" data-anchor>
-                              <span aria-hidden="true">“</span>
-                              <div>{pullQuote}</div>
-                            </blockquote>
-                          </>
-                        )}
-                        {(!paged || page === 1) && (
-                          <>
-                            <h2 id="quiet" data-anchor>
-                              The quiet work of time
-                            </h2>
-                            {para(moneyParagraphs[2], 2)}
-                            {para(moneyParagraphs[3], 3)}
-                            {pref.images && (
-                              <figure className="reading-figure" id="growth" data-anchor>
-                                <svg
-                                  viewBox="0 0 540 175"
-                                  role="img"
-                                  aria-label="A diagram comparing steady linear growth with accelerating compound growth"
-                                >
-                                  <path
-                                    d="M35 20v125h472"
-                                    fill="none"
-                                    stroke="currentColor"
-                                    opacity=".45"
-                                  />
-                                  <path
-                                    d="M36 139 500 65"
-                                    fill="none"
-                                    stroke="currentColor"
-                                    strokeDasharray="5 6"
-                                    opacity=".55"
-                                  />
-                                  <path
-                                    d="M36 139C245 139 373 134 500 19"
-                                    fill="none"
-                                    stroke="currentColor"
-                                    strokeWidth="2"
-                                  />
-                                  <text x="388" y="22">
-                                    Compound growth
-                                  </text>
-                                  <text x="398" y="83">
-                                    Linear growth
-                                  </text>
-                                  <text x="454" y="166">
-                                    Time →
-                                  </text>
-                                </svg>
-                                <figcaption>
-                                  Fig. 1 · The difference becomes visible with time.
-                                </figcaption>
-                              </figure>
-                            )}
-                          </>
-                        )}
-                        {(!paged || page === 2) && (
-                          <>
-                            <h2 id="underestimate" data-anchor>
-                              Why we underestimate growth
-                            </h2>
-                            {para(moneyParagraphs[4], 4)}
-                            <ul>
-                              <li>Choose a pace you could keep on an ordinary day.</li>
-                              <li>Set aside alternatives that require perfect conditions.</li>
-                              <li>Give small changes enough time to become visible.</li>
-                            </ul>
-                            {pref.footnotes && (
-                              <aside className="footnote" id="footnote">
-                                <sup>1</sup> This chapter is an original reading companion, not an
-                                extract from the book. See{" "}
-                                <a
-                                  href="https://en.wikipedia.org/wiki/Compound_interest"
-                                  target="_blank"
-                                  rel="noreferrer"
-                                >
-                                  compound interest
-                                </a>{" "}
-                                for the underlying mathematical concept.
-                              </aside>
-                            )}
-                          </>
-                        )}
-                      </>
-                    ) : mainBook ? (
-                      <>
-                        {para(chapterSummaries[chapter] ?? chapterSummaries[0], 0)}
-                        <h2>A question to keep</h2>
-                        <p>
-                          Think of an example from your own experience. What changes if you describe
-                          the circumstances first and the outcome second?
-                        </p>
-                      </>
-                    ) : (
-                      <>
-                        {(
-                          doc.text?.split(/\n\s*\n/).filter(Boolean) ?? [
-                            excerpts[doc.id] ??
-                              "This document was added to your library. EPUB content is simulated in this prototype.",
-                          ]
-                        ).map(para)}
-                        {!doc.text && (
-                          <>
-                            <h2>{chapter === 0 ? "A note for the reader" : "From the margins"}</h2>
-                            <p>
-                              Pause at the detail that drew your attention. How would you explain it
-                              to someone who has not opened this document? A few words in the margin
-                              can be enough to remember what you noticed.
-                            </p>
-                          </>
-                        )}
-                      </>
-                    )}
-                    <div className="chapter-end">
-                      <button
-                        className="button ghost"
-                        disabled={chapter === 0 && page === 0}
-                        onClick={() => turn(-1)}
-                      >
-                        <ChevronLeft size={16} /> {paged ? "Previous page" : "Previous chapter"}
-                      </button>
-                      <button
-                        className="button secondary"
-                        disabled={chapter === chapterList.length - 1 && page === numPages - 1}
-                        onClick={() => turn(1)}
-                      >
-                        {paged ? "Next page" : "Next chapter"} <ChevronRight size={16} />
-                      </button>
+                    <div className="chapter-head">
+                      <div className="eyebrow chapter-kicker"><span />DOCUMENT<span /></div>
+                      <h1 translate="no">{doc.title}</h1>
+                      <p className="chapter-subtitle" translate="no">{doc.author}</p>
                     </div>
+                    {doc.text?.split(/\n\s*\n/).filter(Boolean).map(para)}
+                    {!doc.text && <p>This file format cannot be displayed as flowing text.</p>}
                   </article>
                 )}
                 {pref.focus === "Reading ruler" && <div className="ruler" style={{ top: ruler }} />}
@@ -1459,8 +1581,8 @@ export default function App() {
                   <div className="guide-book">
                     <Cover doc={doc} tiny />
                     <div>
-                      <strong>{doc.title}</strong>
-                      <span>{doc.author}</span>
+                      <strong translate="no">{doc.title}</strong>
+                      <span translate="no">{doc.author}</span>
                       <span className="guide-book-format">{doc.format} DOCUMENT</span>
                     </div>
                   </div>
@@ -1491,51 +1613,36 @@ export default function App() {
                       </label>
                       <div className="toc">
                         <div className="eyebrow toc-label">{pdf ? "PAGES" : "CHAPTERS"}</div>
-                        {chapterList.map(
-                          (name, i) =>
-                            name.toLowerCase().includes(chapterQuery.toLowerCase()) && (
-                              <div
-                                key={name}
-                                className={`toc-item ${i === chapter ? "current" : ""}`}
-                              >
-                                <div className="toc-row">
-                                  <button
-                                    aria-current={i === chapter ? "location" : undefined}
-                                    onClick={() => jump(i)}
-                                  >
-                                    <span className="toc-num">
-                                      {String(i + 1).padStart(2, "0")}
-                                    </span>
-                                    <span>{name}</span>
-                                  </button>
-                                  {chapter === i && i === 3 && mainBook ? (
-                                    <IconButton
-                                      icon={expanded ? ChevronDown : ChevronRight}
-                                      label={
-                                        expanded ? "Collapse subsections" : "Expand subsections"
-                                      }
-                                      aria-expanded={expanded}
-                                      onClick={() => setExpanded(!expanded)}
-                                    />
-                                  ) : i < chapter ? (
-                                    <Check size={14} className="toc-check" aria-label="Read" />
-                                  ) : null}
-                                </div>
-                                {i === 3 && i === chapter && expanded && mainBook && (
-                                  <div className="toc-nested">
-                                    <button onClick={() => jump(3, paged ? 1 : 0, "quiet")}>
-                                      The quiet work of time
-                                    </button>
-                                    <button onClick={() => jump(3, paged ? 2 : 0, "underestimate")}>
-                                      Why we underestimate growth
-                                    </button>
-                                  </div>
-                                )}
+                        {tocEntries.map((item, i) =>
+                          item.label.toLowerCase().includes(chapterQuery.toLowerCase()) && (
+                            <div
+                              key={`${item.href}-${i}`}
+                              className={`toc-item ${item.index === chapter ? "current" : ""}`}
+                            >
+                              <div className="toc-row" style={{ paddingLeft: `${item.depth * 14}px` }}>
+                                <button
+                                  aria-current={item.index === chapter ? "location" : undefined}
+                                  onClick={() => {
+                                    if (!epub) jump(item.index);
+                                    else {
+                                      if (item.index >= 0) setChapter(item.index);
+                                      setEpubTargetCfi(item.href);
+                                      epubControls.current?.goTo(item.href);
+                                    }
+                                  }}
+                                >
+                                  <span className="toc-num">{String(i + 1).padStart(2, "0")}</span>
+                                  <span>{item.label}</span>
+                                </button>
+                                {item.index >= 0 && item.index < chapter
+                                  ? <Check size={14} className="toc-check" aria-label="Read" />
+                                  : null}
                               </div>
-                            ),
+                            </div>
+                          ),
                         )}
-                        {!chapterList.some((x) =>
-                          x.toLowerCase().includes(chapterQuery.toLowerCase()),
+                        {!tocEntries.some((item) =>
+                          item.label.toLowerCase().includes(chapterQuery.toLowerCase()),
                         ) && <p className="muted guide-no-match">No matching chapters.</p>}
                       </div>
                     </>
@@ -1707,39 +1814,36 @@ export default function App() {
                 <div className="footer-mode">
                   <span className="mode-dot" />
                   {pdf
-                    ? "Fixed layout"
+                    ? `Page ${chapter + 1} of ${pdfPageCount}`
                     : paged
-                      ? `Page ${page + 1} of ${numPages}`
+                      ? "Paginated reading"
                       : "Continuous reading"}
                 </div>
                 <div className="footer-progress">
                   <span>
-                    {pdf ? "Page" : "Chapter"} {String(chapter + 1).padStart(2, "0")}
+                    {pdf ? "Page" : epub ? "Chapter" : "Document"} {String(chapter + 1).padStart(2, "0")}
                   </span>
                   <span className="footer-dot">·</span>
                   <span>{doc.progress}% complete</span>
                   <Progress value={doc.progress} />
                 </div>
                 <div className="footer-nav">
-                  <span className="remaining">
-                    {mainBook && chapter === 3
-                      ? "~18 min left in chapter"
-                      : doc.minutes
-                        ? `${timeLabel(doc.minutes)} left`
-                        : "Completed"}
-                  </span>
-                  <IconButton
-                    icon={ChevronLeft}
-                    label={paged ? "Previous page" : "Previous chapter"}
-                    disabled={chapter === 0 && page === 0}
-                    onClick={() => turn(-1)}
-                  />
-                  <IconButton
-                    icon={ChevronRight}
-                    label={paged ? "Next page" : "Next chapter"}
-                    disabled={chapter === chapterList.length - 1 && page === numPages - 1}
-                    onClick={() => turn(1)}
-                  />
+                  {(pdf || epub) && (
+                    <>
+                      <IconButton
+                        icon={ChevronLeft}
+                        label={paged ? "Previous page" : "Previous chapter"}
+                        disabled={pdf ? chapter === 0 : false}
+                        onClick={() => turn(-1)}
+                      />
+                      <IconButton
+                        icon={ChevronRight}
+                        label={paged ? "Next page" : "Next chapter"}
+                        disabled={pdf ? chapter === pdfPageCount - 1 : false}
+                        onClick={() => turn(1)}
+                      />
+                    </>
+                  )}
                 </div>
               </footer>
             )}
@@ -1808,21 +1912,13 @@ export default function App() {
                           <div>
                             <span className="eyebrow">
                               {primary.format} <span className="divider-dot">·</span> LAST READ{" "}
-                              {(primary.date ?? "Today").toUpperCase()}
+              {dateLabel(primary.lastReadAt ?? primary.date).toUpperCase()}
                             </span>
-                            <h2>{primary.title}</h2>
-                            <p>
-                              {primary.author}
-                              {primary.id === "money" &&
-                                ` · Chapter ${(positions.money?.chapter ?? 3) + 1}: ${chapters[positions.money?.chapter ?? 3]}`}
-                            </p>
+                            <h2 translate="no">{primary.title}</h2>
+                            <p translate="no">{primary.author}</p>
                             <div className="continue-progress">
                               <Progress value={primary.progress} />
-                              <span>
-                                {primary.progress}% complete
-                                {primary.minutes > 0 &&
-                                  ` · ${timeLabel(primary.minutes)} remaining`}
-                              </span>
+                              <span>{primary.progress}% complete</span>
                             </div>
                             <button className="button primary" onClick={() => openDoc(primary.id)}>
                               <BookOpen size={16} /> Continue reading <ArrowRight size={15} />
@@ -1862,7 +1958,7 @@ export default function App() {
                           </button>
                         </div>
                         <div className="collection-grid">
-                          {collections.slice(0, 3).map((c) => (
+                          {allCollections.slice(0, 3).map((c) => (
                             <button
                               key={c}
                               onClick={() => {
@@ -1915,7 +2011,7 @@ export default function App() {
                     </div>
                     {screen === "Collections" && !collection ? (
                       <div className="collection-grid">
-                        {collections.map((c) => (
+                        {allCollections.map((c) => (
                           <button
                             key={c}
                             onClick={() => {
@@ -1972,7 +2068,7 @@ export default function App() {
                               "Completed",
                               "Favorites",
                             ].map((x) => (
-                              <option key={x}>{x}</option>
+                              <option key={x} value={x}>{x}</option>
                             ))}
                           </select>
                           <select
@@ -1988,7 +2084,7 @@ export default function App() {
                               "Reading progress",
                               "Last modified",
                             ].map((x) => (
-                              <option key={x}>{x}</option>
+                              <option key={x} value={x}>{x}</option>
                             ))}
                           </select>
                           <div className="segmented view-toggle">
@@ -2023,8 +2119,8 @@ export default function App() {
                                 <button className="list-doc" onClick={() => openDoc(item.id)}>
                                   <Cover doc={item} tiny />
                                   <span>
-                                    <strong>{item.title}</strong>
-                                    <small>{item.author}</small>
+                                    <strong translate="no">{item.title}</strong>
+                                    <small translate="no">{item.author}</small>
                                   </span>
                                 </button>
                                 <span className="badge">{item.format}</span>
@@ -2078,7 +2174,7 @@ export default function App() {
                         }}
                       >
                         {["Recent", "By document", "By collection"].map((x) => (
-                          <option key={x}>{x}</option>
+                          <option key={x} value={x}>{x}</option>
                         ))}
                       </select>
                       {noteGroup !== "Recent" && (
@@ -2088,15 +2184,15 @@ export default function App() {
                           onChange={(e) => setNoteFilter(e.target.value)}
                         >
                           <option value="">
-                            All {noteGroup === "By document" ? "documents" : "collections"}
+                            {noteGroup === "By document" ? "All documents" : "All collections"}
                           </option>
                           {noteGroup === "By document"
                             ? documents.map((d) => (
-                                <option key={d.id} value={d.id}>
+                                <option key={d.id} value={d.id} translate="no">
                                   {d.title}
                                 </option>
                               ))
-                            : collections.map((c) => <option key={c}>{c}</option>)}
+                            : allCollections.map((c) => <option key={c} value={c}>{c}</option>)}
                         </select>
                       )}
                     </div>
@@ -2116,7 +2212,7 @@ export default function App() {
                   <>
                     <div className="page-header">
                       <span className="eyebrow">YOUR READING ROOM</span>
-                      <h1>Reading history</h1>
+                    <h1>Reading History</h1>
                       <p>A record of where your reading has taken you.</p>
                     </div>
                     <div className="history-top">
@@ -2141,7 +2237,7 @@ export default function App() {
                         onChange={(e) => setHistoryFilter(e.target.value)}
                       >
                         {["All dates", "Today", "Yesterday", "Earlier", "Completed"].map((s) => (
-                          <option key={s}>{s}</option>
+                          <option key={s} value={s}>{s}</option>
                         ))}
                       </select>
                     </div>
@@ -2151,24 +2247,20 @@ export default function App() {
                           (d) =>
                             d.progress > 0 &&
                             (historyFilter === "All dates" ||
-                              historyFilter === d.date ||
-                              (historyFilter === "Earlier" && d.date?.startsWith("May")) ||
-                              (historyFilter === "Completed" && d.progress === 100)),
+                              (historyFilter === "Completed" ? d.progress === 100 : historyDate(d) === historyFilter)),
                         )
                         .map((d) => (
                           <div className="list-row history-row" key={d.id}>
                             <button className="list-doc" onClick={() => openDoc(d.id)}>
                               <Cover doc={d} tiny />
                               <span>
-                                <strong>{d.title}</strong>
-                                <small>{d.author}</small>
+                                  <strong translate="no">{d.title}</strong>
+                                  <small translate="no">{d.author}</small>
                               </span>
                             </button>
-                            <span>{d.date}</span>
+                            <span>{dateLabel(d.lastReadAt ?? d.date)}</span>
                             <span className="history-time">
-                              {d.progress === 100
-                                ? "Completed"
-                                : `${Math.max(4, Math.round(d.progress * 0.65))} min read`}
+                              {d.progress === 100 ? "Completed" : "In progress"}
                             </span>
                             <span className="list-progress">
                               <Progress value={d.progress} />
@@ -2181,9 +2273,7 @@ export default function App() {
                       (d) =>
                         d.progress > 0 &&
                         (historyFilter === "All dates" ||
-                          historyFilter === d.date ||
-                          (historyFilter === "Earlier" && d.date?.startsWith("May")) ||
-                          (historyFilter === "Completed" && d.progress === 100)),
+                          (historyFilter === "Completed" ? d.progress === 100 : historyDate(d) === historyFilter)),
                     ) && (
                       <Empty
                         title="No reading in this period"
@@ -2204,8 +2294,8 @@ export default function App() {
                         <h2>General</h2>
                         {choice("Open on startup", "startup", ["Last document", "Home", "Library"])}
                         {choice("Library view", "view", ["Grid", "List"])}
-                        {choice("Language", "language", ["English", "Português", "Español"])}
-                        <p className="muted">Language selection is saved; translations are still in progress.</p>
+                        {choice("Language", "language", ["English", "Português"])}
+                        <p className="muted">The interface is available in English and Portuguese.</p>
                         <details>
                           <summary>Keyboard shortcuts</summary>
                           {[
@@ -2235,18 +2325,8 @@ export default function App() {
                       </section>
                       <section>
                         <h2>Library</h2>
-                        <label className="choice">
-                          <span>Default import folder (preview)</span>
-                          <input
-                            placeholder="Choose a folder on import"
-                            value={pref.folder}
-                            onChange={(e) => set("folder", e.target.value)}
-                          />
-                        </label>
-                        {toggle("Automatic folder monitoring", "monitor")}
-                        {toggle("Use embedded metadata", "metadata")}
                         <p className="muted">
-                          Folder selection, monitoring, and metadata extraction are preview settings.
+                          Your books and reading progress are saved only in this browser on this computer.
                         </p>
                       </section>
                       <section>
@@ -2257,7 +2337,7 @@ export default function App() {
                         <button
                           className="button secondary"
                           onClick={() =>
-                            set("font", pref.font === "OpenDyslexic" ? "Literata" : "OpenDyslexic")
+                            set("font", pref.font === "OpenDyslexic" ? "Georgia" : "OpenDyslexic")
                           }
                         >
                           {pref.font === "OpenDyslexic" ? "Turn off" : "Use"} OpenDyslexic
@@ -2269,39 +2349,8 @@ export default function App() {
                       <section>
                         <h2>Privacy & local data</h2>
                         <p className="muted">
-                          No account is required. Library details and preferences are saved in this
-                          browser. Export includes your library data and notes; it does not include
-                          PDF file contents.
+                          PDF recognition runs on this device. No account or server is used for your books or notes.
                         </p>
-                        {toggle("Automatic backup (preview)", "backup")}
-                        <button
-                          className="button secondary"
-                          onClick={() => {
-                            const blob = new Blob(
-                              [
-                                JSON.stringify(
-                                  {
-                                    documents: documents.map(({ url, ...d }) => d),
-                                    annotations,
-                                    preferences: pref,
-                                    positions,
-                                  },
-                                  null,
-                                  2,
-                                ),
-                              ],
-                              { type: "application/json" },
-                            );
-                            const link = document.createElement("a");
-                            link.href = URL.createObjectURL(blob);
-                            link.download = "margem-library.json";
-                            link.click();
-                            setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-                            notify("Library data exported");
-                          }}
-                        >
-                          <ArrowDownToLine size={16} /> Export library data
-                        </button>
                       </section>
                     </div>
                   </>
@@ -2404,6 +2453,28 @@ export default function App() {
                 document.querySelector<HTMLInputElement>(".search-field input")?.focus();
             }}
           >
+            {search === "document" && pdf && pdfScannedPages?.docId === doc?.id && pdfScannedPages.pages.length > 0 && (
+              <div className="search-ocr-action">
+                <span>
+                  {pdfScannedPages.pages.length} scanned pages can be recognized locally to include them in search.
+                </span>
+                <button className="button secondary" type="button" disabled={ocrBusy} onClick={() => void runOCRSearch()}>
+                  {ocrBusy ? `Recognizing pages… ${ocrProgress}%` : "Recognize scanned pages and search"}
+                </button>
+                {ocrBusy && (
+                  <button
+                    className="source-link"
+                    type="button"
+                    onClick={() => {
+                      cancelOcr.current = true;
+                      void import("./ocr").then(({ stopOCR }) => stopOCR()).catch(() => {});
+                    }}
+                  >
+                    Cancel OCR
+                  </button>
+                )}
+              </div>
+            )}
             {loading || indexingPdf ? (
               <p className="search-status" role="status">
                 {indexingPdf ? "Indexing PDF pages…" : "Looking through your reading room…"}
@@ -2419,8 +2490,8 @@ export default function App() {
               hits.slice(0, 20).map((h, i) => (
                 <button className="search-hit" key={i} onClick={h.action}>
                   <span>
-                    <strong>{markQuery(h.title)}</strong>
-                    <small>{markQuery(h.detail)}</small>
+                    <strong translate="no">{markQuery(h.title)}</strong>
+                    <small translate="no">{markQuery(h.detail)}</small>
                   </span>
                   <span className="badge">{h.meta}</span>
                   <ArrowUpRight size={15} />
@@ -2558,8 +2629,8 @@ export default function App() {
                 value={draft.collection}
                 onChange={(e) => setDraft({ ...draft, collection: e.target.value })}
               >
-                {collections.map((c) => (
-                  <option key={c}>{c}</option>
+                {allCollections.map((c) => (
+                  <option key={c} value={c}>{c}</option>
                 ))}
               </select>
             </label>
@@ -2587,8 +2658,8 @@ export default function App() {
                 <div className="document-info">
                   <Cover doc={d} />
                   <div>
-                    <h3>{d.title}</h3>
-                    <p>{d.author}</p>
+                    <h3 translate="no">{d.title}</h3>
+                    <p translate="no">{d.author}</p>
                     <p>
                       {d.format} · {d.collection}
                     </p>
@@ -2618,14 +2689,13 @@ export default function App() {
                       value={dialogValue}
                       onChange={(e) => setDialogValue(e.target.value)}
                     >
-                      {collections.map((c) => (
-                        <option key={c}>{c}</option>
+                      {allCollections.map((c) => (
+                        <option key={c} value={c}>{c}</option>
                       ))}
                     </select>
                   ) : (
                     <p className="modal-intro">
-                      Remove “{d.title}” and its annotations from this prototype library? Your
-                      original file won’t be changed.
+                      Remove “{d.title}” and its annotations from this library? The source file on your computer will stay unchanged.
                     </p>
                   )}
                   <div className="dialog-actions">
@@ -2655,6 +2725,7 @@ export default function App() {
           <IconButton icon={X} label="Dismiss notification" onClick={() => setToast("")} />
         </div>
       )}
-    </div>
+      </div>
+    </TranslateTree>
   );
 }

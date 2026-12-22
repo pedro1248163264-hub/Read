@@ -1,4 +1,4 @@
-const CACHE = "margem-v2";
+const CACHE = "margem-v3";
 
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
@@ -12,13 +12,17 @@ self.addEventListener("install", (event) => {
   })());
 });
 
-self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
+self.addEventListener("activate", (event) => event.waitUntil((async () => {
+  const keys = await caches.keys();
+  await Promise.all(keys.filter((key) => key.startsWith("margem-v") && key !== CACHE).map((key) => caches.delete(key)));
+  await self.clients.claim();
+})()));
 
 // Tenta a internet primeiro (pega atualizações); sem conexão, usa a cópia salva
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   const url = new URL(request.url);
-  const ok = url.origin === location.origin || /^fonts\.(googleapis|gstatic)\.com$/.test(url.hostname);
+  const ok = url.origin === location.origin;
   if (request.method !== "GET" || !ok) return;
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);

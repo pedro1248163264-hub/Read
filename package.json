@@ -5,7 +5,9 @@
   "type": "module",
   "scripts": {
     "start": "vite --open",
+    "prestart": "node scripts/prepare-reader-assets.mjs",
     "build": "vite build",
+    "prebuild": "node scripts/prepare-reader-assets.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

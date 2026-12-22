@@ -60,18 +60,26 @@ export function save(state: object) {
 }
 function db(): Promise<IDBDatabase> {
   return new Promise((ok, fail) => {
-    const r = indexedDB.open("margem-files", 1);
-    r.onupgradeneeded = () => r.result.createObjectStore("files");
+    const r = indexedDB.open("margem-files", 2);
+    r.onupgradeneeded = () => {
+      const database = r.result;
+      if (!database.objectStoreNames.contains("files")) database.createObjectStore("files");
+      if (!database.objectStoreNames.contains("ocr")) database.createObjectStore("ocr");
+    };
     r.onsuccess = () => ok(r.result);
     r.onerror = () => fail(r.error);
   });
 }
-async function run<T>(mode: IDBTransactionMode, op: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+async function run<T>(
+  mode: IDBTransactionMode,
+  op: (s: IDBObjectStore) => IDBRequest<T>,
+  store = "files",
+): Promise<T> {
   const d = await db();
   return new Promise((ok, fail) => {
     try {
-      const t = d.transaction("files", mode);
-      const r = op(t.objectStore("files"));
+      const t = d.transaction(store, mode);
+      const r = op(t.objectStore(store));
       t.oncomplete = () => { d.close(); ok(r.result); };
       t.onerror = t.onabort = () => { d.close(); fail(t.error); };
     } catch (error) {
@@ -82,12 +90,42 @@ async function run<T>(mode: IDBTransactionMode, op: (s: IDBObjectStore) => IDBRe
 }
 export const putFile = (id: string, file: Blob) => run("readwrite", (s) => s.put(file, id));
 export const removeFile = (id: string) => run("readwrite", (s) => s.delete(id));
+export const putOcr = (key: string, value: unknown) =>
+  run("readwrite", (s) => s.put(value, key), "ocr");
+export const getOcr = <T,>(key: string) =>
+  run<T | undefined>("readonly", (s) => s.get(key), "ocr");
+export async function removeOcrForDocument(id: string) {
+  const database = await db();
+  await new Promise<void>((resolve, reject) => {
+    try {
+      const transaction = database.transaction("ocr", "readwrite");
+      const cursor = transaction.objectStore("ocr").openKeyCursor(
+        IDBKeyRange.bound(`${id}:`, `${id}:\uffff`),
+      );
+      cursor.onsuccess = () => {
+        const item = cursor.result;
+        if (!item) return;
+        item.delete();
+        item.continue();
+      };
+      transaction.oncomplete = () => { database.close(); resolve(); };
+      transaction.onerror = transaction.onabort = () => {
+        database.close();
+        reject(transaction.error);
+      };
+    } catch (error) {
+      database.close();
+      reject(error);
+    }
+  });
+}
 export async function clearFiles() {
   const database = await db();
   await new Promise<void>((resolve, reject) => {
     try {
-      const transaction = database.transaction("files", "readwrite");
+      const transaction = database.transaction(["files", "ocr"], "readwrite");
       transaction.objectStore("files").clear();
+      transaction.objectStore("ocr").clear();
       transaction.oncomplete = () => { database.close(); resolve(); };
       transaction.onerror = transaction.onabort = () => {
         database.close();
@@ -101,7 +139,9 @@ export async function clearFiles() {
 }
 // Recria os links dos PDFs importados (links blob: não sobrevivem ao fechar o app)
 export async function restoreFiles() {
-  const documents = (saved.documents ?? []).filter((d: any) => d.url);
+  const documents = (saved.documents ?? []).filter(
+    (d: any) => d.url || d.format === "EPUB" || d.format === "PDF",
+  );
   if (!documents.length) return;
   let files: (Blob | undefined)[] = [];
   try {
@@ -130,5 +170,6 @@ export async function restoreFiles() {
   documents.forEach((document: any, index: number) => {
     const file = files[index];
     document.url = file ? URL.createObjectURL(file) : undefined;
+    document.missingFile = !file && ["EPUB", "PDF"].includes(document.format);
   });
 }

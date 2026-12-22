@@ -24,7 +24,7 @@ class ErrorBoundary extends React.Component<{ children: ReactNode }, { error: Er
             gap: 12,
             padding: 24,
             textAlign: "center",
-            fontFamily: "Inter, system-ui, sans-serif",
+            fontFamily: "system-ui, sans-serif",
             color: "#282824",
             background: "#f5f3ee",
           }}

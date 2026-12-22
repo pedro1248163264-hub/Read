@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import type { CSSProperties, RefObject } from "react";
+import type { CSSProperties, RefObject, ReactNode } from "react";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import type { Annotation } from "./content";
+import type { OcrPage } from "./ocr";
 import { getDocument, TextLayer } from "./pdf-engine";
+import { TranslateTree } from "./i18n";
 
 const highlightColors = ["ink-yellow", "ink-green", "ink-pink", "ink-blue", "ink-lavender"];
 
@@ -107,6 +109,28 @@ function paintHighlights(layer: TextLayer, annotations: Annotation[]) {
   }
 }
 
+function markedText(text: string, annotations: Annotation[]) {
+  const matches = annotations
+    .filter((annotation) => annotation.kind === "highlight" && annotation.passage)
+    .map((annotation) => ({ annotation, start: text.indexOf(annotation.passage) }))
+    .filter((item) => item.start >= 0)
+    .sort((a, b) => a.start - b.start);
+  const parts: ReactNode[] = [];
+  let offset = 0;
+  for (const item of matches) {
+    if (item.start < offset) continue;
+    parts.push(text.slice(offset, item.start));
+    parts.push(
+      <mark className={`ink-${item.annotation.color}`} key={item.annotation.id}>
+        {item.annotation.passage}
+      </mark>,
+    );
+    offset = item.start + item.annotation.passage.length;
+  }
+  parts.push(text.slice(offset));
+  return parts;
+}
+
 export default function PdfPage({
   url,
   page,
@@ -123,6 +147,12 @@ export default function PdfPage({
   customColors,
   viewMode,
   readingStyle,
+  language,
+  ocrText,
+  onRequestOCR,
+  onUseOriginal,
+  ocrBusy,
+  ocrProgress,
 }: {
   url: string;
   page: number;
@@ -139,6 +169,12 @@ export default function PdfPage({
   customColors: boolean;
   viewMode: string;
   readingStyle: CSSProperties;
+  language: string;
+  ocrText?: OcrPage;
+  onRequestOCR: () => void;
+  onUseOriginal: () => void;
+  ocrBusy: boolean;
+  ocrProgress: number;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -151,6 +187,7 @@ export default function PdfPage({
   const [reflowedText, setReflowedText] = useState<string[]>([]);
   const [reflowLoading, setReflowLoading] = useState(false);
   const [size, setSize] = useState({ width: 0, height: 0 });
+  const [preferOcr, setPreferOcr] = useState(false);
 
   useEffect(() => {
     if (!host.current?.parentElement) return;
@@ -271,7 +308,13 @@ export default function PdfPage({
       .getPage(page)
       .then((pdfPage) => pdfPage.getTextContent())
       .then((content) => {
-        if (!cancelled) setReflowedText(reflowParagraphs(content.items));
+        if (!cancelled) {
+          const extracted = reflowParagraphs(content.items);
+          const recognized = ocrText?.text
+            ? ocrText.text.split(/\n\s*\n/).map((paragraph) => paragraph.trim()).filter(Boolean)
+            : [];
+          setReflowedText(preferOcr && recognized.length ? recognized : extracted.length ? extracted : recognized);
+        }
       })
       .catch(() => {
         if (!cancelled) setError("Text could not be extracted from this PDF page.");
@@ -282,7 +325,9 @@ export default function PdfPage({
     return () => {
       cancelled = true;
     };
-  }, [pdf, page, viewMode]);
+  }, [pdf, page, viewMode, ocrText, preferOcr]);
+
+  useEffect(() => setPreferOcr(false), [page, url]);
 
   useEffect(() => {
     const layer = textTaskRef.current;
@@ -290,6 +335,7 @@ export default function PdfPage({
   }, [annotations, textReady]);
 
   return (
+    <TranslateTree language={language}>
     <div
       ref={(node) => {
         host.current = node;
@@ -320,16 +366,42 @@ export default function PdfPage({
           <article className="reading-article pdf-reflow-article" style={readingStyle}>
             <div className="chapter-head">
               <div className="eyebrow chapter-kicker">PDF PAGE {page}</div>
+              <button
+                className="source-link"
+                type="button"
+                disabled={ocrBusy}
+                onClick={() => {
+                  if (ocrText) setPreferOcr((value) => !value);
+                  else {
+                    setPreferOcr(true);
+                    onRequestOCR();
+                  }
+                }}
+              >
+                {ocrBusy
+                  ? `Recognizing page… ${ocrProgress}%`
+                  : preferOcr && ocrText
+                    ? "Use selectable PDF text"
+                    : ocrText
+                      ? "Use OCR text"
+                      : "Recognize this page with OCR"}
+              </button>
             </div>
             {reflowedText.map((paragraph, index) => (
-              <p id={`pdf-reflow-${page}-${index}`} data-anchor key={`${page}-${index}`}>
-                {paragraph}
+              <p id={`pdf-reflow-${page}-${index}`} data-anchor translate="no" key={`${page}-${index}`}>
+                {markedText(paragraph, annotations)}
               </p>
             ))}
           </article>
         ) : (
           <div className="pdf-reflow-empty" role="status">
-            This page has no selectable text. Switch back to Page layout to view it.
+            <p>This page has no selectable text. Keep viewing the original page or recognize its text locally.</p>
+            <button className="button secondary" type="button" onClick={onRequestOCR} disabled={ocrBusy}>
+              {ocrBusy ? `Recognizing page… ${ocrProgress}%` : "Recognize text on this page"}
+            </button>
+            <button className="source-link" type="button" onClick={onUseOriginal}>
+              View original PDF page
+            </button>
           </div>
         )
       ) : (
@@ -363,5 +435,6 @@ export default function PdfPage({
         </div>
       )}
     </div>
+    </TranslateTree>
   );
 }

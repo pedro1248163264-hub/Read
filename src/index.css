@@ -1,4 +1,3 @@
-@import url("https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Inter:wght@400;500;600;700&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400..700;1,8..60,400..600&display=swap");
 @import "tailwindcss";
 
 @layer base {
@@ -25,8 +24,8 @@
 }
 
 @theme {
-  --font-sans: "Inter", system-ui, sans-serif;
-  --font-serif: "Literata", Georgia, serif;
+  --font-sans: system-ui, sans-serif;
+  --font-serif: Georgia, serif;
 }
 
 @layer base {
@@ -246,7 +245,7 @@ kbd {
   background: var(--paper);
   padding: 2px 5px;
   font:
-    500 10px/1.25 Inter,
+    500 10px/1.25 system-ui,
     sans-serif;
   color: var(--muted);
   white-space: nowrap;
@@ -583,6 +582,35 @@ kbd {
   scrollbar-width: thin;
   scrollbar-color: var(--border) transparent;
 }
+.epub-reader {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 360px;
+  color: var(--text);
+  background: var(--bg);
+}
+.epub-book,
+.epub-book > div {
+  width: 100%;
+  height: 100%;
+}
+.epub-book iframe {
+  border: 0;
+}
+.epub-page-status {
+  position: absolute;
+  right: 24px;
+  bottom: 18px;
+  display: flex;
+  gap: 12px;
+  padding: 5px 9px;
+  border-radius: 999px;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--paper) 90%, transparent);
+  font: 11px/1.2 var(--font-sans);
+  pointer-events: none;
+}
 .reading-article {
   width: min(var(--r-width), calc(100% - 2 * var(--r-margin)));
   margin: auto;
@@ -713,7 +741,7 @@ kbd {
 }
 .reading-figure text {
   font:
-    10px Inter,
+    10px system-ui,
     sans-serif;
   fill: currentColor;
 }
@@ -983,9 +1011,6 @@ kbd {
   justify-content: flex-end;
   gap: 2px;
 }
-.footer-nav .remaining {
-  margin-right: 9px;
-}
 .footer-nav .icon-btn {
   width: 28px;
   height: 28px;
@@ -1085,7 +1110,7 @@ kbd {
 }
 .cover-kicker {
   font:
-    650 5.1cqw/1.2 Inter,
+    650 5.1cqw/1.2 system-ui,
     sans-serif;
   letter-spacing: 0.08em;
 }
@@ -1112,7 +1137,7 @@ kbd {
 .cover-author {
   margin-top: 5%;
   font:
-    650 7.1cqw/1 Inter,
+    650 7.1cqw/1 system-ui,
     sans-serif;
   letter-spacing: 0.02em;
 }
@@ -1780,6 +1805,16 @@ mark {
   overflow: auto;
   margin-top: 9px;
 }
+.search-ocr-action {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
 .search-hit {
   width: 100%;
   display: flex;
@@ -2407,9 +2442,6 @@ mark {
   }
   .reader-footer {
     grid-template-columns: minmax(0, 1fr) auto;
-  }
-  .remaining {
-    display: none;
   }
   .chapter-head h1 {
     font-size: 2.4em;
