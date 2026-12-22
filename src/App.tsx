@@ -1298,13 +1298,15 @@ export default function App() {
             <span
               className="reading-preset-sample"
               style={{
-                fontSize: `${preset.values.size}px`,
+                fontSize: `${Math.min(preset.values.size * 0.7, 17)}px`,
                 lineHeight: preset.values.line,
                 letterSpacing: `${preset.values.letter}px`,
+                gap: `${Math.min(preset.values.spacing * 3, 6)}px`,
               }}
               aria-hidden="true"
             >
-              Aa
+              <span>Aa</span>
+              <span>Aa</span>
             </span>
             <strong>{preset.label}</strong>
             <small>{preset.description}</small>
@@ -1924,8 +1926,8 @@ export default function App() {
                             ])}
                             {slider("Zoom", "zoom", 60, 180, 5, "%")}
                             <p className="muted">
-                              The original PDF layout is preserved. Use Reflowable text to adjust
-                              font, paragraph spacing, line height, and letter spacing.
+                              Reading presets and typography controls apply to EPUBs and reflowable
+                              PDF text. Original PDF pages keep their layout.
                             </p>
                           </>
                         )}

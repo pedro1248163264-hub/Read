@@ -1610,9 +1610,11 @@ select {
   background: var(--active);
 }
 .reading-preset-sample {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   min-height: 34px;
-  place-items: center;
+  align-items: center;
+  justify-content: center;
   overflow: hidden;
   border-radius: 4px;
   background: var(--bg);

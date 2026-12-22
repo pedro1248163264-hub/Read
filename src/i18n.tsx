@@ -99,6 +99,7 @@ const pt: Record<string, string> = {
   "Balanced for long reading": "Equilíbrio para leituras longas",
   "More room between lines and paragraphs": "Mais espaço entre linhas e parágrafos",
   "Larger letters, shorter lines": "Letras maiores e linhas mais curtas",
+  "Reading presets and typography controls apply to EPUBs and reflowable PDF text. Original PDF pages keep their layout.": "Os padrões e controles tipográficos se aplicam a EPUBs e PDFs refluídos. As páginas originais do PDF mantêm o layout.",
   "Reading font": "Fonte de leitura",
   "Default font": "Fonte padrão",
   "Font size": "Tamanho da fonte",
