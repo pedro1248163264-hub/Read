@@ -25,7 +25,12 @@ type EpubEventSource = {
     highlight: (cfi: string, styles?: Record<string, string>, callback?: () => void) => void;
     remove: (cfi: string, type: string) => void;
   };
-  themes: { default: (styles: Record<string, unknown>) => void };
+  themes: {
+    default: (styles: Record<string, unknown>) => void;
+    override?: (name: string, value: string, priority?: boolean) => void;
+  };
+  resize?: (width: number | string, height: number | string) => void;
+  getContents?: () => any[];
   destroy: () => void;
 };
 
@@ -127,6 +132,8 @@ function applyTypography(
     "p, li, blockquote": {
       "margin-bottom": style["--r-space"],
       color: custom["--r-text"],
+      "font-size": "1em",
+      "line-height": "inherit",
     },
     "h1, h2, h3, h4, h5, h6": { color: custom["--r-text"] },
     p: { "text-indent": custom["--r-indent"] },
@@ -137,6 +144,20 @@ function applyTypography(
       display: showFootnotes ? "initial" : "none",
     },
   });
+  // Overrides são aplicados na hora (e com !important) nas páginas já abertas,
+  // então mudar o tamanho/fonte/espaçamento reflete imediatamente.
+  const override = (name: string, value: unknown) => {
+    if (value === undefined || value === null || value === "") return;
+    try {
+      rendition.themes.override?.(name, String(value), true);
+    } catch {
+      /* ignore */
+    }
+  };
+  override("font-size", custom["--r-size"]);
+  override("line-height", custom["--r-line"]);
+  override("font-family", custom["--r-font"]);
+  override("letter-spacing", custom["--r-letter"]);
 }
 
 export default function EpubReader({
@@ -289,10 +310,50 @@ export default function EpubReader({
     };
   }, [url, mode]);
 
+  const typographyKey = JSON.stringify(readingStyle);
   useEffect(() => {
     const rendition = renditionRef.current;
     if (rendition) applyTypography(rendition, readingStyle, showImages, showFootnotes);
-  }, [readingStyle, showImages, showFootnotes]);
+  }, [typographyKey, showImages, showFootnotes, readyVersion]);
+
+  // O epub.js só ouve o resize da janela. Ao entrar/sair do modo imersivo (tela cheia)
+  // o container muda de tamanho sem que o livro saiba, e a página some. Aqui observamos
+  // o container e avisamos o epub.js.
+  useEffect(() => {
+    const el = root.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let timer = 0;
+    let last = "";
+    const observer = new ResizeObserver(() => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        const rendition = renditionRef.current;
+        const width = el.clientWidth;
+        const height = el.clientHeight;
+        if (!rendition || !width || !height) return;
+        const key = `${width}x${height}`;
+        if (key === last) return;
+        last = key;
+        let cfi: string | undefined;
+        try {
+          cfi = rendition.currentLocation()?.start?.cfi;
+        } catch {
+          cfi = undefined;
+        }
+        try {
+          rendition.resize?.(width, height);
+        } catch {
+          /* ignore */
+        }
+        if (cfi) void rendition.display(cfi).catch(() => {});
+      }, 120);
+    });
+    observer.observe(el);
+    return () => {
+      window.clearTimeout(timer);
+      observer.disconnect();
+    };
+  }, [url, mode, loading]);
 
   useEffect(() => {
     const rendition = renditionRef.current;
