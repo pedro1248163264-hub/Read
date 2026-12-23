@@ -806,6 +806,14 @@ kbd {
 .immersive .sidebar {
   display: none;
 }
+/* Sem a sidebar, o <main> cairia na 1ª coluna do grid (que vale 0px) e o livro sumiria. */
+.app.immersive {
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+.app.immersive > .workspace {
+  grid-column: 1;
+  min-width: 0;
+}
 .immersive .reading-article {
   padding-top: 38px;
 }
